@@ -309,6 +309,22 @@ export const StudentDashboardScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
+          {/* Exams & Results */}
+          <TouchableOpacity
+            onPress={() => router.push(ROUTES.APP.EXAMS)}
+            activeOpacity={0.9}
+            className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex-row items-center gap-3.5"
+          >
+            <View className="w-11 h-11 bg-amber-50 border border-amber-100 rounded-2xl justify-center items-center">
+              <Feather name="award" size={18} color="#d97706" />
+            </View>
+            <View className="flex-1">
+              <Text className="text-slate-800 text-[14px] font-black" numberOfLines={1}>Exams & Results</Text>
+              <Text className="text-slate-400 text-[11px] font-bold mt-0.5" numberOfLines={1}>Exam timetable, marks and grades</Text>
+            </View>
+            <Feather name="chevron-right" size={18} color="#94a3b8" />
+          </TouchableOpacity>
+
           {/* Second Row */}
           <View className="flex-row gap-3">
             {/* Leave */}

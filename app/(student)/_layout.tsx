@@ -16,6 +16,8 @@ export default function AppLayout() {
       <Stack.Screen name="announcements" />
       <Stack.Screen name="leave" />
       <Stack.Screen name="library" />
+      <Stack.Screen name="exams" />
+      <Stack.Screen name="payslips" />
       <Stack.Screen name="my-profile" />
     </Stack>
   );

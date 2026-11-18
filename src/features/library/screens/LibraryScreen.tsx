@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   TextInput,
   FlatList,
+  Alert,
 } from "react-native";
 import { libraryApi, Book, BookIssue } from "../api/libraryApi";
 import { COLORS } from "@/shared/theme/colors";
@@ -18,6 +19,7 @@ export const LibraryScreen: React.FC = () => {
   const [books, setBooks] = useState<Book[]>([]);
   const [issues, setIssues] = useState<BookIssue[]>([]);
   const [search, setSearch] = useState("");
+  const [renewingId, setRenewingId] = useState<number | null>(null);
 
   const fetchData = async () => {
     try {
@@ -50,8 +52,25 @@ export const LibraryScreen: React.FC = () => {
     );
   }, [books, search]);
 
-  const isOverdue = (issue: BookIssue) =>
-    !issue.returned_date && new Date(issue.due_date) < new Date();
+  const isOverdue = (issue: BookIssue) => {
+    if (issue.returned_date) return false;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return new Date(issue.due_date) < today;
+  };
+
+  const renew = async (issue: BookIssue) => {
+    try {
+      setRenewingId(issue.id);
+      const updated = await libraryApi.renewBook(issue.id);
+      setIssues((prev) => prev.map((i) => (i.id === issue.id ? { ...i, ...updated } : i)));
+      Alert.alert("Renewed", `"${issue.book_title}" is now due on ${new Date(updated.due_date).toLocaleDateString()}.`);
+    } catch (err: any) {
+      Alert.alert("Could not renew", err?.message || "Please try again or visit the library desk.");
+    } finally {
+      setRenewingId(null);
+    }
+  };
 
   const renderBookItem = ({ item }: { item: Book }) => (
     <View style={styles.card}>
@@ -97,6 +116,25 @@ export const LibraryScreen: React.FC = () => {
       ) : null}
       {Number(item.fine_amount) > 0 && (
         <Text style={styles.fineText}>Fine due: ₹{item.fine_amount}</Text>
+      )}
+      {!item.returned_date && (
+        isOverdue(item) ? (
+          <Text style={styles.renewHint}>Overdue books can't be renewed in the app. Please return it at the library desk.</Text>
+        ) : (item.renewals_left ?? 0) > 0 ? (
+          <TouchableOpacity
+            style={[styles.renewButton, renewingId === item.id && styles.renewButtonBusy]}
+            disabled={renewingId === item.id}
+            onPress={() => renew(item)}
+          >
+            {renewingId === item.id ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.renewText}>Renew for 14 days ({item.renewals_left} left)</Text>
+            )}
+          </TouchableOpacity>
+        ) : (
+          <Text style={styles.renewHint}>Renewal limit reached. Please return or re-issue it at the library desk.</Text>
+        )
       )}
     </View>
   );
@@ -277,6 +315,26 @@ const styles = StyleSheet.create({
     color: "#DC2626",
     fontWeight: "600",
     marginTop: 6,
+  },
+  renewButton: {
+    marginTop: 12,
+    backgroundColor: COLORS.primary,
+    borderRadius: 10,
+    paddingVertical: 10,
+    alignItems: "center",
+  },
+  renewButtonBusy: {
+    opacity: 0.7,
+  },
+  renewText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "bold",
+  },
+  renewHint: {
+    marginTop: 10,
+    fontSize: 12,
+    color: "#B45309",
   },
   emptyText: {
     textAlign: "center",

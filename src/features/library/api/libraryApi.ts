@@ -20,6 +20,8 @@ export interface BookIssue {
   returned_date: string | null;
   fine_amount: string;
   status: string;
+  renewal_count?: number;
+  renewals_left?: number;
 }
 
 export const libraryApi = {
@@ -30,6 +32,12 @@ export const libraryApi = {
 
   getMyIssuedBooks: async (): Promise<BookIssue[]> => {
     const res = await httpClient.get("api/book-issues/");
+    return res.data;
+  },
+
+  /** Extends the due date by 14 days (max 2 renewals; not once overdue). */
+  renewBook: async (issueId: number): Promise<BookIssue> => {
+    const res = await httpClient.post(`api/book-issues/${issueId}/renew/`);
     return res.data;
   },
 };

@@ -21,6 +21,8 @@ export const ROUTES = {
     ANNOUNCEMENTS: "/(student)/announcements" as const,
     LEAVE: "/(student)/leave" as const,
     LIBRARY: "/(student)/library" as const,
+    EXAMS: "/(student)/exams" as const,
+    PAYSLIPS: "/(student)/payslips" as const,
     PROFILE_STANDALONE: "/(student)/my-profile" as const,
     DRIVER_DASHBOARD: "/(driver)/(tabs)/dashboard" as const,
     DRIVER_PASSENGERS: "/(driver)/(tabs)/passengers" as const,

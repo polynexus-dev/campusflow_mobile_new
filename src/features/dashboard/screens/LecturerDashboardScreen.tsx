@@ -468,6 +468,22 @@ export const LecturerDashboardScreen: React.FC = () => {
           <Text style={styles.historyCardArrow}>❯</Text>
         </TouchableOpacity>
 
+        {/* Payslips Link Card */}
+        <TouchableOpacity
+          style={styles.historyCardLink}
+          onPress={() => router.push(ROUTES.APP.PAYSLIPS)}
+          activeOpacity={0.7}
+        >
+          <View style={styles.historyCardContent}>
+            <Text style={styles.historyCardEmoji}>💰</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.historyCardTitle}>My Payslips</Text>
+              <Text style={styles.historyCardSubtitle}>Monthly salary, deductions and net pay</Text>
+            </View>
+          </View>
+          <Text style={styles.historyCardArrow}>❯</Text>
+        </TouchableOpacity>
+
         {/* HOD Biometric Reset Portal Card Link */}
         {isHodOrAdmin && (
           <TouchableOpacity
