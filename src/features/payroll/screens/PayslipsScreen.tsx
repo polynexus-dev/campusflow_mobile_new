@@ -1,43 +1,37 @@
 import React, { useCallback, useEffect, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ActivityIndicator,
-  FlatList,
-  RefreshControl,
-} from "react-native";
+import { View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl } from "react-native";
 import { payrollApi, Payslip } from "../api/payrollApi";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
+import { listStyles as s, badgeStyle, errorMessage } from "@/shared/ui/listStyles";
 
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const rupees = (v: string | number) => `₹${Number(v || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const money = (v: string | number) =>
+  `₹${Number(v || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-const Line: React.FC<{ label: string; value: string; strong?: boolean; negative?: boolean }> = ({ label, value, strong, negative }) => (
-  <View style={styles.line}>
-    <Text style={[styles.lineLabel, strong && styles.strong]}>{label}</Text>
-    <Text style={[styles.lineValue, strong && styles.strong, negative && styles.negative]}>{value}</Text>
+const monthName = (m: number, y: number) =>
+  new Date(y, m - 1, 1).toLocaleString(undefined, { month: "long", year: "numeric" });
+
+const DetailRow = ({ label, value, strong }: { label: string; value: string; strong?: boolean }) => (
+  <View style={[s.row, { marginTop: 4 }]}>
+    <Text style={s.meta}>{label}</Text>
+    <Text style={[s.meta, strong && { color: "#0F172A", fontWeight: "bold", fontSize: 14 }]}>{value}</Text>
   </View>
 );
 
 export const PayslipsScreen: React.FC = () => {
   const [payslips, setPayslips] = useState<Payslip[]>([]);
+  const [expanded, setExpanded] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [openId, setOpenId] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
+  const fetchData = useCallback(async () => {
     try {
       setError(null);
-      const data = await payrollApi.getMyPayslips();
-      const sorted = [...data].sort((a, b) => b.year - a.year || b.month - a.month);
-      setPayslips(sorted);
-      setOpenId((prev) => prev ?? sorted[0]?.id ?? null);
-    } catch (err: any) {
-      setError(err?.message || "Could not load payslips.");
+      const data = await payrollApi.getPayslips();
+      setPayslips([...data].sort((a, b) => b.year - a.year || b.month - a.month));
+    } catch (err) {
+      setError(errorMessage(err, "Couldn't load payslips."));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -45,39 +39,37 @@ export const PayslipsScreen: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    fetchData();
+  }, [fetchData]);
 
   const renderItem = ({ item }: { item: Payslip }) => {
-    const open = openId === item.id;
+    const open = expanded === item.id;
+    const tone = item.status?.toLowerCase() === "paid" ? "green" : "amber";
     return (
-      <TouchableOpacity activeOpacity={0.9} onPress={() => setOpenId(open ? null : item.id)} style={styles.card}>
-        <View style={styles.headerRow}>
-          <View>
-            <Text style={styles.month}>{MONTHS[item.month - 1]} {item.year}</Text>
-            <Text style={styles.meta}>
-              {item.present_days} present · {item.leave_days} leave · {item.absent_days} absent of {item.total_working_days} days
-            </Text>
-          </View>
-          <View style={{ alignItems: "flex-end" }}>
-            <Text style={styles.net}>{rupees(item.net_payable)}</Text>
-            <Text style={styles.netLabel}>Net pay</Text>
+      <TouchableOpacity style={s.card} activeOpacity={0.8} onPress={() => setExpanded(open ? null : item.id)}>
+        <View style={s.row}>
+          <Text style={s.title}>{monthName(item.month, item.year)}</Text>
+          <View style={badgeStyle(tone).container}>
+            <Text style={badgeStyle(tone).text}>{(item.status || "").toUpperCase()}</Text>
           </View>
         </View>
+        <DetailRow label="Net pay" value={money(item.net_payable)} strong />
         {open && (
-          <View style={styles.breakdown}>
-            <Line label="Gross salary" value={rupees(item.gross_salary)} />
-            {Number(item.pf_deduction) > 0 && <Line label="Provident Fund" value={`- ${rupees(item.pf_deduction)}`} negative />}
-            {Number(item.esi_deduction) > 0 && <Line label="ESI" value={`- ${rupees(item.esi_deduction)}`} negative />}
-            {Number(item.tds_deduction) > 0 && <Line label="TDS" value={`- ${rupees(item.tds_deduction)}`} negative />}
-            {Number(item.absence_deduction) > 0 && <Line label="Absence deduction" value={`- ${rupees(item.absence_deduction)}`} negative />}
-            <View style={styles.divider} />
-            <Line label="Total deductions" value={`- ${rupees(item.total_deductions)}`} negative />
-            <Line label="Net payable" value={rupees(item.net_payable)} strong />
-            <Text style={styles.footnote}>
-              Status: {item.status} · Generated {new Date(item.generated_on).toLocaleDateString()}
-            </Text>
-          </View>
+          <>
+            <View style={s.divider} />
+            <DetailRow label="Gross salary" value={money(item.gross_salary)} />
+            <DetailRow label="PF" value={`− ${money(item.pf_deduction)}`} />
+            <DetailRow label="ESI" value={`− ${money(item.esi_deduction)}`} />
+            <DetailRow label="TDS" value={`− ${money(item.tds_deduction)}`} />
+            <DetailRow label="Absence deduction" value={`− ${money(item.absence_deduction)}`} />
+            <DetailRow label="Total deductions" value={`− ${money(item.total_deductions)}`} />
+            <View style={s.divider} />
+            <DetailRow
+              label="Days"
+              value={`${item.present_days} present · ${item.leave_days} leave · ${item.absent_days} absent / ${item.total_working_days}`}
+            />
+            <Text style={[s.meta, { marginTop: 6 }]}>Generated {new Date(item.generated_on).toLocaleDateString()}</Text>
+          </>
         )}
       </TouchableOpacity>
     );
@@ -85,47 +77,28 @@ export const PayslipsScreen: React.FC = () => {
 
   if (loading) {
     return (
-      <View style={styles.center}>
+      <View style={s.center}>
         <ActivityIndicator size="large" color={COLORS.primary} />
       </View>
     );
   }
 
   return (
-    <ScreenWrapper title="My Payslips" showHeader showBack style={styles.container}>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      <FlatList
-        data={payslips}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
-        ListEmptyComponent={<Text style={styles.emptyText}>No payslips have been generated for you yet.</Text>}
-      />
+    <ScreenWrapper title="Payslips" showHeader showBack style={s.container}>
+      {error ? (
+        <Text style={s.errorText}>{error}</Text>
+      ) : (
+        <FlatList
+          data={payslips}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={renderItem}
+          contentContainerStyle={[s.listContent, { paddingTop: 16 }]}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(); }} />}
+          ListEmptyComponent={<Text style={s.emptyText}>No payslips yet.</Text>}
+        />
+      )}
     </ScreenWrapper>
   );
 };
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#F8FAFC" },
-  center: { flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: "#F8FAFC" },
-  listContent: { padding: 16, paddingBottom: 24, gap: 12 },
-  card: { backgroundColor: "#FFFFFF", borderRadius: 12, padding: 16, borderWidth: 1, borderColor: "#E2E8F0" },
-  headerRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
-  month: { fontSize: 16, fontWeight: "bold", color: "#0F172A" },
-  meta: { fontSize: 11, color: "#64748B", marginTop: 3, maxWidth: 210 },
-  net: { fontSize: 18, fontWeight: "bold", color: COLORS.primary },
-  netLabel: { fontSize: 11, color: "#64748B" },
-  breakdown: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: "#F1F5F9", gap: 6 },
-  line: { flexDirection: "row", justifyContent: "space-between" },
-  lineLabel: { fontSize: 13, color: "#475569" },
-  lineValue: { fontSize: 13, color: "#0F172A" },
-  strong: { fontWeight: "bold", color: "#0F172A", fontSize: 14 },
-  negative: { color: "#DC2626" },
-  divider: { height: 1, backgroundColor: "#F1F5F9", marginVertical: 4 },
-  footnote: { marginTop: 6, fontSize: 11, color: "#94A3B8", textTransform: "capitalize" },
-  errorText: { paddingHorizontal: 16, paddingTop: 12, color: "#DC2626", fontSize: 13 },
-  emptyText: { textAlign: "center", color: "#64748B", fontSize: 13, marginTop: 40 },
-});
 
 export default PayslipsScreen;

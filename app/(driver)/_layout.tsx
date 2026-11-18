@@ -6,6 +6,8 @@ export default function DriverLayout() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="leave" />
+      <Stack.Screen name="payslips" />
+      <Stack.Screen name="notifications" />
     </Stack>
   );
 }

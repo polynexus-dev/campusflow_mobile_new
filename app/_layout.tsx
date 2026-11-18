@@ -8,8 +8,26 @@ import { COLORS } from "@/shared/theme/colors";
 import { StatusBar } from "expo-status-bar";
 import { hasBusConductorAccess } from "@/utils/busAccess";
 
-// Suppress third-party SafeAreaView deprecation warnings
-LogBox.ignoreLogs(["SafeAreaView has been deprecated"]);
+// Suppress third-party deprecation warnings
+if (__DEV__) {
+  const ignoreWarns = [
+    "SafeAreaView has been deprecated",
+    "setLayoutAnimationEnabledExperimental is currently a no-op",
+  ];
+  LogBox.ignoreLogs(ignoreWarns);
+
+  const originalWarn = console.warn;
+  console.warn = (...args: any[]) => {
+    if (
+      typeof args[0] === "string" &&
+      ignoreWarns.some((w) => args[0].includes(w))
+    ) {
+      return;
+    }
+    originalWarn(...args);
+  };
+}
+
 
 const queryClient = new QueryClient();
 
@@ -26,7 +44,7 @@ function RootLayoutNav() {
   useEffect(() => {
     if (isLoading) return;
 
-    const inAppGroup = segments[0] === "(student)" || segments[0] === "(driver)";
+    const inAppGroup = segments[0] === "(student)" || segments[0] === "(driver)" || segments[0] === "(guardian)";
     const inConsentGroup = segments[0] === "(consent)";
 
     if (!isAuthenticated) {
@@ -44,7 +62,11 @@ function RootLayoutNav() {
       } else {
         // Enforce strict role-based route separation
         const isDriver = hasBusConductorAccess(user);
-        if (isDriver) {
+        if (user?.role === "guardian") {
+          if (segments[0] !== "(guardian)" && segments[0] !== "(consent)") {
+            router.replace("/(guardian)");
+          }
+        } else if (isDriver) {
           if (segments[0] !== "(driver)" && segments[0] !== "(consent)") {
             router.replace("/(driver)/(tabs)/dashboard");
           }
@@ -70,6 +92,7 @@ function RootLayoutNav() {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(student)" />
       <Stack.Screen name="(driver)" />
+      <Stack.Screen name="(guardian)" />
       <Stack.Screen name="(consent)" />
     </Stack>
   );

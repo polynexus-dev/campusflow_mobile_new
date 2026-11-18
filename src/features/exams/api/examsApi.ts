@@ -12,8 +12,9 @@ export interface Exam {
   classroom: string | null;
   total_marks: number;
   passing_marks: number;
+  semester: string | null;
   status: string;
-  instructions?: string;
+  instructions: string | null;
   results_published: boolean;
   is_clearance_blocked: boolean;
   is_detained: boolean;
@@ -23,15 +24,14 @@ export interface ExamResult {
   id: number;
   exam: number;
   exam_name: string;
-  course_name: string | null;
-  marks_obtained: string | number | null;
+  course_name: string;
+  marks_obtained: string;
   total_marks: number;
   percentage: number | null;
   grade: string | null;
-  is_pass: boolean | null;
-  academic_year?: string | null;
-  semester?: string | null;
-  remarks?: string | null;
+  is_pass: boolean;
+  remarks: string | null;
+  semester: string | null;
 }
 
 export const examsApi = {
@@ -45,10 +45,10 @@ export const examsApi = {
     return response.data;
   },
 
-  /** The student's own results; the API only returns exams whose results are published. */
+  // The backend scopes this to the logged-in student's own results.
   getMyResults: async (): Promise<ExamResult[]> => {
-    const response = await httpClient.get("/exam-results/");
+    const response = await httpClient.get("api/exam-results/");
     const data = response.data;
-    return Array.isArray(data) ? data : data?.results ?? [];
+    return Array.isArray(data) ? data : data?.results || [];
   },
 };

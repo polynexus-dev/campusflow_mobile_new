@@ -20,8 +20,10 @@ export interface Payslip {
 }
 
 export const payrollApi = {
-  getPayslips: async () => {
-    const response = await httpClient.get("/payroll/payslips/");
+  // Always the caller's own payslips — `mine` stops the backend returning
+  // every employee's payslip when the caller is a College Admin.
+  getPayslips: async (params?: { year?: number }): Promise<Payslip[]> => {
+    const response = await httpClient.get("/payroll/payslips/", { params: { ...params, mine: 1 } });
     return response.data;
   },
 
@@ -34,5 +36,5 @@ export const payrollApi = {
   getSalaryStructure: async (userId: number | string) => {
     const response = await httpClient.get(`/payroll/structures/${userId}/`);
     return response.data;
-  }
+  },
 };
