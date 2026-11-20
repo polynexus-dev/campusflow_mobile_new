@@ -7,6 +7,9 @@ import { ActivityIndicator, View, StyleSheet, LogBox } from "react-native";
 import { COLORS } from "@/shared/theme/colors";
 import { StatusBar } from "expo-status-bar";
 import { hasBusConductorAccess } from "@/utils/busAccess";
+import { GlobalStatus } from "@/shared/ui/states/GlobalStatus";
+import { ToastHost } from "@/shared/ui/states/Toast";
+import { UpdatePrompt } from "@/shared/ui/states/UpdatePrompt";
 
 // Suppress third-party deprecation warnings
 if (__DEV__) {
@@ -103,6 +106,10 @@ export default function RootLayout() {
     <QueryClientProvider client={queryClient}>
       <StatusBar style="dark" />
       <RootLayoutNav />
+      {/* Reconnecting / maintenance / slow-request bars and toasts (Undo etc.) */}
+      <GlobalStatus />
+      <ToastHost />
+      <UpdatePrompt />
     </QueryClientProvider>
   );
 }

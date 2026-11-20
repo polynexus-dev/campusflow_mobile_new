@@ -92,8 +92,10 @@
 import axios from "axios";
 import { buildUrl } from "./buildUrl";
 import { useAuthStore } from "@store/authStore";
+import { useUiStatusStore } from "@store/uiStatusStore";
 import { ApiError } from "@/errors/ApiError";
 import { logError } from "@/errors/errorHandler";
+import { emitAppEvent, parseRetryAfter } from "@/services/appEvents";
 export const httpClient = axios.create({
   timeout: 15000,
   headers: {
@@ -120,6 +122,13 @@ httpClient.interceptors.request.use(
     // Auto-remove static Content-Type header for FormData so React Native/Axios generates boundary
     if (config.data instanceof FormData) {
       delete config.headers['Content-Type'];
+    }
+    // Long-wait state: flag requests still running after 8s.
+    const cfg = config as any;
+    if (!cfg._slowTimer && !cfg.silent) {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      cfg._reqId = id;
+      cfg._slowTimer = setTimeout(() => emitAppEvent("request-slow", { id }), 8000);
     }
     return config;
   },
@@ -156,10 +165,23 @@ const refreshAccessToken = (): Promise<string> => {
   return refreshInFlight;
 };
 
+const settle = (config: any) => {
+  if (config?._slowTimer) {
+    clearTimeout(config._slowTimer);
+    config._slowTimer = null;
+    emitAppEvent("request-settled", { id: config._reqId });
+  }
+};
+
 // Interceptor for normalizing errors
 httpClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    settle(response.config);
+    emitAppEvent("request-ok");
+    return response;
+  },
   async (error) => {
+    settle(error?.config);
     const statusCode: number = error?.response?.status ?? 500;
     const endpoint: string = error?.config?.url ?? "unknown";
     const originalConfig = error?.config;
@@ -233,11 +255,33 @@ httpClient.interceptors.response.use(
     const apiError = ApiError.fromResponse(statusCode, message, endpoint, responseData);
     logError(apiError, `httpClient:response [${endpoint}]`);
 
+    // Publish the outcome so <GlobalStatus /> can show the right state.
+    if (axios.isCancel(error)) {
+      // user cancelled (e.g. "Cancel upload") — not an error state
+    } else if (error?.code === "ECONNABORTED" || error?.code === "ETIMEDOUT") {
+      emitAppEvent("timeout", { endpoint });
+    } else if (!error?.response) {
+      emitAppEvent("network-error", { endpoint });
+    } else if (statusCode === 503) {
+      emitAppEvent("maintenance", {
+        retryAfter: parseRetryAfter(error.response.headers?.["retry-after"]),
+        message: responseData?.error || responseData?.message,
+      });
+    } else if (statusCode === 429) {
+      emitAppEvent("rate-limited", { retryAfter: parseRetryAfter(error.response.headers?.["retry-after"]) });
+    } else {
+      emitAppEvent("request-ok"); // server answered, so we're online
+    }
+
     // Handle session expiry / token invalidation. Concurrent 401s share one
     // logout instead of each wiping storage and resetting the store again.
     if (statusCode === 401) {
       const isLoginRequest = endpoint.includes("login");
       if (!isLoginRequest && useAuthStore.getState().isAuthenticated) {
+        // Session-expired state: the login screen reads this to explain why
+        // the user was signed out.
+        useUiStatusStore.getState().setSessionExpired(true);
+        emitAppEvent("session-expired");
         if (!logoutInFlight) {
           logoutInFlight = useAuthStore
             .getState()
