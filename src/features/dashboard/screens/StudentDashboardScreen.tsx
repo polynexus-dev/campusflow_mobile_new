@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { View, Text, ScrollView, TouchableOpacity, Platform, StatusBar, Animated } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuthStore } from "@store/authStore";
+import { OnboardingChecklist, STUDENT_ONBOARDING } from "@/shared/ui/states/OnboardingChecklist";
 import { ROUTES } from "@/constants/route";
 import { Feather } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -172,6 +173,14 @@ export const StudentDashboardScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* First-time user: short getting-started checklist (hides when done) */}
+        <OnboardingChecklist
+          userId={user?.id}
+          name={user?.first_name || user?.username}
+          steps={STUDENT_ONBOARDING}
+          style={{ marginHorizontal: 0 }}
+        />
 
         {/* Biometrics Warning Banner */}
         {!isFaceRegistered && (

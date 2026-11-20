@@ -9,6 +9,8 @@ import { useCompleteLogin } from "../hooks/useCompleteLogin";
 import { ROUTES } from "@/constants/route";
 import { Feather } from "@expo/vector-icons";
 import { useCaptcha, CaptchaCancelled } from "@/shared/captcha/useCaptcha";
+import { useUiStatusStore } from "@store/uiStatusStore";
+import { InlineBanner } from "@/shared/ui/states/Feedback";
 
 interface CustomInputProps {
   label?: string;
@@ -90,8 +92,8 @@ export const LoginScreen: React.FC = () => {
   const { completeLogin, resetCollege } = useCompleteLogin();
   const { withCaptcha, captchaView } = useCaptcha();
 
-  const [username, setUsername] = useState("isha");
-  const [password, setPassword] = useState("Password123!");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -114,6 +116,10 @@ export const LoginScreen: React.FC = () => {
     return Object.keys(nextErrors).length === 0;
   };
 
+  // Session-expired state: set by httpClient just before the automatic logout.
+  const sessionExpired = useUiStatusStore((st) => st.sessionExpired);
+  const setSessionExpired = useUiStatusStore((st) => st.setSessionExpired);
+
   const handleLogin = async () => {
     if (!validate()) return;
     setLoading(true);
@@ -127,6 +133,7 @@ export const LoginScreen: React.FC = () => {
       );
       console.log("Login response:", JSON.stringify(response, null, 2));
       await completeLogin(response, username);
+      setSessionExpired(false);
     } catch (err: any) {
       if (err instanceof CaptchaCancelled) return;
       console.error("Login failure", err);
@@ -156,6 +163,17 @@ export const LoginScreen: React.FC = () => {
 
         <Text style={styles.title}>Welcome back</Text>
         <Text style={styles.subtitle}>Sign in to CampusNexus with your college account.</Text>
+
+        {sessionExpired && (
+          <InlineBanner
+            tone="info"
+            title="Your session has expired"
+            onDismiss={() => setSessionExpired(false)}
+            style={{ marginBottom: 16 }}
+          >
+            For your security you were signed out. Sign in again to continue where you left off.
+          </InlineBanner>
+        )}
 
         <View style={styles.formContainer}>
           <CustomInput

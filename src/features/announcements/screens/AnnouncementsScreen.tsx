@@ -18,6 +18,9 @@ import { announcementsApi } from "../api/announcementsApi";
 import { useAuthStore } from "@store/authStore";
 import { ROUTES } from "@/constants/route";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
+import { EmptyState, ErrorState, NoResultsState } from "@/shared/ui/states/StateView";
+import { SkeletonList } from "@/shared/ui/states/Feedback";
+import { getErrorMessage } from "@/errors/errorHandler";
 
 export const AnnouncementsScreen: React.FC = () => {
   const router = useRouter();
@@ -32,6 +35,7 @@ export const AnnouncementsScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Form States (for creating new announcement)
   const [createModalVisible, setCreateModalVisible] = useState(false);
@@ -56,8 +60,10 @@ export const AnnouncementsScreen: React.FC = () => {
       // Handle array or paginated response
       const items = Array.isArray(data) ? data : data.results || [];
       setAnnouncements(items);
+      setLoadError(null);
     } catch (err: any) {
       console.error("Failed to fetch announcements:", err);
+      setLoadError(getErrorMessage(err));
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -207,16 +213,28 @@ export const AnnouncementsScreen: React.FC = () => {
 
       {/* List */}
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.loadingText}>Fetching notices...</Text>
-        </View>
+        <SkeletonList count={4} />
+      ) : loadError && announcements.length === 0 ? (
+        <ErrorState
+          title="Couldn't load notices"
+          description={loadError}
+          retrying={refreshing}
+          onRetry={handleRefresh}
+        />
+      ) : announcements.length === 0 ? (
+        <EmptyState
+          icon="megaphone-outline"
+          title="No notices yet"
+          description="Official campus notices will appear here as soon as they're posted."
+        />
       ) : filteredAnnouncements.length === 0 ? (
-        <View style={styles.emptyContainer}>
-          <Text style={styles.emptyIcon}>📢</Text>
-          <Text style={styles.emptyText}>No Notices Found</Text>
-          <Text style={styles.emptySubText}>Check back later for official campus notices.</Text>
-        </View>
+        <NoResultsState
+          query={searchQuery || undefined}
+          onClear={() => {
+            setSearchQuery("");
+            setSelectedFilterCategory("All");
+          }}
+        />
       ) : (
         <FlatList
           data={filteredAnnouncements}
