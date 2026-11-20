@@ -67,8 +67,13 @@ export const parentApi = {
   },
 
   // Admin-reviewed fallback when the parent doesn't know the DOB / admission number.
-  requestLink: async (student_code: string, contact_phone: string, claimed_relationship: string): Promise<void> => {
-    await httpClient.post("api/parent-link-requests/", { student_code, contact_phone, claimed_relationship });
+  // Needs a CAPTCHA token when the server has Cap switched on (see useCaptcha).
+  requestLink: async (
+    student_code: string, contact_phone: string, claimed_relationship: string, cap_token?: string,
+  ): Promise<void> => {
+    await httpClient.post("api/parent-link-requests/", {
+      student_code, contact_phone, claimed_relationship, ...(cap_token ? { cap_token } : {}),
+    });
   },
 
   getAttendance: async (childId: number): Promise<ChildAttendance> =>

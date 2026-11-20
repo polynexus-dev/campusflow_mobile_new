@@ -8,6 +8,7 @@ import { authApi } from "../api/authApi";
 import { useCompleteLogin } from "../hooks/useCompleteLogin";
 import { ROUTES } from "@/constants/route";
 import { Feather } from "@expo/vector-icons";
+import { useCaptcha, CaptchaCancelled } from "@/shared/captcha/useCaptcha";
 
 interface CustomInputProps {
   label?: string;
@@ -87,6 +88,7 @@ const CustomInput: React.FC<CustomInputProps> = ({
 export const LoginScreen: React.FC = () => {
   const router = useRouter();
   const { completeLogin, resetCollege } = useCompleteLogin();
+  const { withCaptcha, captchaView } = useCaptcha();
 
   const [username, setUsername] = useState("isha");
   const [password, setPassword] = useState("Password123!");
@@ -118,10 +120,15 @@ export const LoginScreen: React.FC = () => {
 
     try {
       // 1. Submit login to the central endpoint (or current resolved host)
-      const response = await authApi.login({ username, password });
+      // After a few failed attempts the server asks for a CAPTCHA; withCaptcha
+      // shows it and retries with the token.
+      const response = await withCaptcha((cap_token) =>
+        authApi.login(cap_token ? { username, password, cap_token } : { username, password })
+      );
       console.log("Login response:", JSON.stringify(response, null, 2));
       await completeLogin(response, username);
     } catch (err: any) {
+      if (err instanceof CaptchaCancelled) return;
       console.error("Login failure", err);
       resetCollege();
       Alert.alert("Login Failed", err.message || "Invalid credentials, please try again.");
@@ -385,6 +392,7 @@ export const LoginScreen: React.FC = () => {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      {captchaView}
     </KeyboardAvoidingView>
   );
 };

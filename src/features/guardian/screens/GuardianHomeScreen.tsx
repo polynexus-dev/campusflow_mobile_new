@@ -10,12 +10,14 @@ import { ROUTES } from "@/constants/route";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, BadgeTone, errorMessage } from "@/shared/ui/listStyles";
+import { useCaptcha, CaptchaCancelled } from "@/shared/captcha/useCaptcha";
 
 const ATTENDANCE_TONE: Record<string, BadgeTone> = { Present: "green", Absent: "red", Leave: "amber" };
 
 export const GuardianHomeScreen: React.FC = () => {
   const router = useRouter();
   const logout = useAuthStore((state) => state.logout);
+  const { withCaptcha, captchaView } = useCaptcha();
   const [children, setChildren] = useState<ChildSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,7 +77,9 @@ export const GuardianHomeScreen: React.FC = () => {
     }
     try {
       setLinking(true);
-      await parentApi.requestLink(studentId.trim(), phone.trim(), relationship.trim());
+      await withCaptcha((capToken) =>
+        parentApi.requestLink(studentId.trim(), phone.trim(), relationship.trim(), capToken)
+      );
       setLinkOpen(false);
       setRequestMode(false);
       setStudentId("");
@@ -83,6 +87,7 @@ export const GuardianHomeScreen: React.FC = () => {
       setRelationship("");
       Alert.alert("Request sent", "You'll get a notification once the college reviews it.");
     } catch (err) {
+      if (err instanceof CaptchaCancelled) return;
       Alert.alert("Couldn't send request", errorMessage(err, "Please try again."));
     } finally {
       setLinking(false);
@@ -238,6 +243,7 @@ export const GuardianHomeScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           </View>
+          {captchaView}
         </View>
       </Modal>
     </ScreenWrapper>
