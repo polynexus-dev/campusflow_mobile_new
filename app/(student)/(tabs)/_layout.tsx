@@ -48,7 +48,7 @@ export default function StudentTabsLayout() {
             <Ionicons
               name={focused ? "home" : "home-outline"}
               size={22}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -61,7 +61,7 @@ export default function StudentTabsLayout() {
             <Ionicons
               name={focused ? "calendar" : "calendar-outline"}
               size={22}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -74,7 +74,7 @@ export default function StudentTabsLayout() {
             <Ionicons
               name={focused ? "document-text" : "document-text-outline"}
               size={22}
-              color={color}
+              color={color as string}
             />
           ),
         }}
@@ -87,7 +87,7 @@ export default function StudentTabsLayout() {
             <Ionicons
               name={focused ? "person" : "person-outline"}
               size={22}
-              color={color}
+              color={color as string}
             />
           ),
         }}

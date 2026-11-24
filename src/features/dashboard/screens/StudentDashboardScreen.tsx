@@ -97,7 +97,7 @@ export const StudentDashboardScreen: React.FC = () => {
 
   return (
     <View className="flex-1 bg-[#F8FAFC]">
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
       
       <Animated.View 
         pointerEvents={showStickyHeader ? "auto" : "none"}

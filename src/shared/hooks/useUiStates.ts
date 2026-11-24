@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigation } from "expo-router";
+import { useNavigation, usePreventRemove } from "expo-router";
 import { httpClient } from "@/services/api/httpClient";
 import { getErrorMessage } from "@/errors/errorHandler";
 import { showToast } from "@/shared/ui/states/Toast";
@@ -17,23 +17,15 @@ export const useUnsavedChanges = (isDirty: boolean, { onSave }: { onSave?: () =>
   const navigation = useNavigation();
   const [pendingAction, setPendingAction] = useState<any>(null);
   const [saving, setSaving] = useState(false);
-  const bypass = useRef(false);
-
-  useEffect(() => {
-    const unsub = navigation.addListener("beforeRemove", (e: any) => {
-      if (!isDirty || bypass.current) return;
-      e.preventDefault();
-      setPendingAction(e.data.action);
-    });
-    return unsub;
-  }, [navigation, isDirty]);
+  // expo-router 58 dropped the "beforeRemove" event; usePreventRemove replaces it.
+  const disablePrevention = usePreventRemove(isDirty, ({ data }) => setPendingAction(data.action));
 
   const leave = useCallback(() => {
     const action = pendingAction;
     setPendingAction(null);
-    bypass.current = true;
+    disablePrevention();
     if (action) navigation.dispatch(action);
-  }, [navigation, pendingAction]);
+  }, [navigation, pendingAction, disablePrevention]);
 
   return {
     dialogProps: {

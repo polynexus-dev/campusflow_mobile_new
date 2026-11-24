@@ -22,6 +22,7 @@ import { useAuthStore } from "@store/authStore";
 import { hasBusConductorAccess } from "@/utils/busAccess";
 import { ROUTES } from "@/constants/route";
 import { attendanceApi } from "@/features/attendance/api/attendanceApi";
+import { clearanceApi } from "@/features/clearance/api/clearanceApi";
 import { isAuthOrPermissionError } from "@/errors/errorHandler";
 import { ParticularItemRow } from "../components/ParticularItemRow";
 
@@ -89,6 +90,8 @@ export const LecturerDashboardScreen: React.FC = () => {
 
   // HOD Biometric Reset states
   const [deviceResets, setDeviceResets] = useState<any[]>([]);
+  // null = no clearance access (module off for this role/college): hide the entry.
+  const [clearancePending, setClearancePending] = useState<number | null>(null);
   const [loadingDeviceResets, setLoadingDeviceResets] = useState(false);
   const [deviceResetsModalVisible, setDeviceResetsModalVisible] = useState(false);
 
@@ -118,6 +121,13 @@ export const LecturerDashboardScreen: React.FC = () => {
       setShowStickyHeader(false);
     }
   };
+
+  useEffect(() => {
+    clearanceApi
+      .getInboxSummary()
+      .then((res) => setClearancePending(res.pending))
+      .catch(() => setClearancePending(null));
+  }, [refreshing]);
 
   const isHodOrAdmin =
     user?.role === "Department Head" ||
@@ -471,6 +481,21 @@ export const LecturerDashboardScreen: React.FC = () => {
       onPress: () => router.push(ROUTES.APP.PAYSLIPS),
       highlightSubtitle: false,
     },
+    ...(clearancePending !== null
+      ? [
+          {
+            id: "clearance",
+            title: "Clearance to Approve",
+            subtitle:
+              clearancePending > 0
+                ? `${clearancePending} student sign-off${clearancePending === 1 ? "" : "s"} waiting`
+                : "No-dues sign-offs for your subjects and mentees",
+            iconName: "check-square" as const,
+            onPress: () => router.push(ROUTES.APP.CLEARANCE_INBOX),
+            highlightSubtitle: clearancePending > 0,
+          },
+        ]
+      : []),
     {
       id: "notifications",
       title: "Notifications",
@@ -510,7 +535,7 @@ export const LecturerDashboardScreen: React.FC = () => {
 
   return (
     <View className="flex-1 bg-[#F8FAFC]">
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
 
       {/* Sticky Animated Header */}
       <Animated.View

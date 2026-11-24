@@ -176,11 +176,8 @@ export const ProfileScreen: React.FC = () => {
 
   useFocusEffect(
     useCallback(() => {
+      // Android is edge-to-edge (RN 0.88+): status bar is always transparent/translucent.
       StatusBar.setBarStyle("dark-content");
-      if (Platform.OS === "android") {
-        StatusBar.setBackgroundColor("transparent");
-        StatusBar.setTranslucent(true);
-      }
       return () => {
         StatusBar.setBarStyle("dark-content");
       };

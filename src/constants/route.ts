@@ -27,6 +27,7 @@ export const ROUTES = {
     NOTIFICATIONS: "/(student)/notifications" as const,
     TRANSCRIPT: "/(student)/transcript" as const,
     CLEARANCE: "/(student)/clearance" as const,
+    CLEARANCE_INBOX: "/(student)/clearance-inbox" as const,
     DRIVER_DASHBOARD: "/(driver)/(tabs)/dashboard" as const,
     DRIVER_PASSENGERS: "/(driver)/(tabs)/passengers" as const,
     DRIVER_PROFILE: "/(driver)/(tabs)/profile" as const,

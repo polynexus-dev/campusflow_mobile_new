@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
@@ -42,22 +42,32 @@ export const UpdatePrompt = () => {
   const insets = useSafeAreaInsets();
   const [info, setInfo] = useState<VersionInfo | null>(null);
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
-  const [lastCheck, setLastCheck] = useState(0);
+  // Refs, not state: throttle bookkeeping must not re-create `check`, or the
+  // effect below re-runs on every check and loops forever.
+  const lastCheck = useRef(0);
+  const hasInfo = useRef(false);
+  const inFlight = useRef(false);
 
   const check = useCallback(async () => {
-    if (Date.now() - lastCheck < CHECK_EVERY_MS && info) return;
-    setLastCheck(Date.now());
+    if (inFlight.current) return;
+    if (hasInfo.current && Date.now() - lastCheck.current < CHECK_EVERY_MS) return;
+    inFlight.current = true;
+    lastCheck.current = Date.now();
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
       const res = await fetch(buildUrl("api/app-version/"), { signal: ctrl.signal });
-      if (res.ok) setInfo(await res.json());
+      if (res.ok) {
+        setInfo(await res.json());
+        hasInfo.current = true;
+      }
     } catch {
-      /* offline or old backend — try again later */
+      /* offline or old backend — try again on next foreground */
     } finally {
       clearTimeout(t);
+      inFlight.current = false;
     }
-  }, [info, lastCheck]);
+  }, []);
 
   useEffect(() => {
     check();

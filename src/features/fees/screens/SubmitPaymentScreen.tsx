@@ -65,7 +65,7 @@ export const SubmitPaymentScreen: React.FC = () => {
         paddingBottom: 40,
       }}
     >
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
       
       {/* Subtitle Section */}
       <View className="mb-6">

@@ -14,7 +14,7 @@ interface BusMapProps {
 }
 
 export const BusMap: React.FC<BusMapProps> = ({ stops, busLocation }) => {
-  const webRef = useRef<WebView>(null);
+  const webRef = useRef<WebView<{}>>(null);
 
   // Inject bus live position updates into the Leaflet script dynamically
   useEffect(() => {

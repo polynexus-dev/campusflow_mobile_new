@@ -35,51 +35,10 @@ export interface Transcript {
   terms: TermSheet[];
 }
 
-export interface ClearanceItem {
-  id: number;
-  desk_name: string;
-  status: string;
-  remarks: string | null;
-  cleared_by_name: string | null;
-  cleared_at: string | null;
-}
-
-export interface ClearanceStatus {
-  is_cleared: boolean;
-  cycle_type: string;
-  request: {
-    id: number;
-    status: string;
-    term_name: string | null;
-    academic_year_name: string | null;
-    items: ClearanceItem[];
-    completed_at: string | null;
-  } | null;
-}
-
-export interface ClearanceCertificate {
-  student_id: string;
-  student_name: string;
-  department: string | null;
-  cleared_on: string;
-  desks: { desk: string; cleared_by: string | null; cleared_at: string | null; remarks: string | null }[];
-}
-
 export const academicsApi = {
   // Only published term grade sheets are returned.
   getMyTranscript: async (): Promise<Transcript> => {
     const response = await httpClient.get("api/academics/my-transcript/");
-    return response.data;
-  },
-
-  getMyClearance: async (cycle: "periodic" | "final_exit"): Promise<ClearanceStatus> => {
-    const response = await httpClient.get("api/clearance/me/status/", { params: { cycle } });
-    return response.data;
-  },
-
-  // 404s until a final-exit clearance is fully cleared.
-  getMyClearanceCertificate: async (): Promise<ClearanceCertificate> => {
-    const response = await httpClient.get("api/clearance/me/certificate/");
     return response.data;
   },
 };

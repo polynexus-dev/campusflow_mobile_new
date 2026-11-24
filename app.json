@@ -41,7 +41,9 @@
           "locationWhenInUsePermission": "Allow $(PRODUCT_NAME) to use your location to verify attendance and share bus location."
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-status-bar",
+      "expo-sharing"
     ]
   }
 }

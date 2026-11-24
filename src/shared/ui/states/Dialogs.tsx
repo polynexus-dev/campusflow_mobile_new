@@ -18,8 +18,8 @@ export const Sheet = ({
   dismissable?: boolean;
   children: React.ReactNode;
 }) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={() => dismissable && onClose?.()}>
-    <Pressable style={styles.backdrop} onPress={() => dismissable && onClose?.()}>
+  <Modal visible={visible} transparent animationType="slide" onRequestClose={() => { if (dismissable) onClose?.(); }}>
+    <Pressable style={styles.backdrop} onPress={() => { if (dismissable) onClose?.(); }}>
       <Pressable style={styles.sheet} onPress={() => {}} accessibilityViewIsModal>
         <View style={styles.handle} />
         {children}

@@ -45,7 +45,7 @@ export default function DriverTabsLayout() {
         options={{
           title: "Home",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "home" : "home-outline"} size={22} color={color} />
+            <Ionicons name={focused ? "home" : "home-outline"} size={22} color={color as string} />
           ),
         }}
       />
@@ -54,7 +54,7 @@ export default function DriverTabsLayout() {
         options={{
           title: "Passengers",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "people" : "people-outline"} size={22} color={color} />
+            <Ionicons name={focused ? "people" : "people-outline"} size={22} color={color as string} />
           ),
         }}
       />
@@ -63,7 +63,7 @@ export default function DriverTabsLayout() {
         options={{
           title: "Profile",
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "person" : "person-outline"} size={22} color={color} />
+            <Ionicons name={focused ? "person" : "person-outline"} size={22} color={color as string} />
           ),
         }}
       />

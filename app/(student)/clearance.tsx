@@ -1,4 +1,4 @@
-import { ClearanceScreen } from "@/features/academics/screens/ClearanceScreen";
+import { ClearanceScreen } from "@/features/clearance/screens/ClearanceScreen";
 
 export default function ClearanceRoute() {
   return <ClearanceScreen />;

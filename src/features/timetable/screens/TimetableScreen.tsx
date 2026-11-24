@@ -54,7 +54,7 @@ export const TimetableScreen: React.FC = () => {
       style={styles.container}
       disableBottomPadding={true}
     >
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
       <Text style={styles.subtitle}>List of all scheduled lectures and classrooms</Text>
 
       {/* Timetable List */}

@@ -19,11 +19,10 @@ export default function AppLayout() {
       <Stack.Screen name="exams" />
       <Stack.Screen name="payslips" />
       <Stack.Screen name="my-profile" />
-      <Stack.Screen name="exams" />
-      <Stack.Screen name="payslips" />
       <Stack.Screen name="notifications" />
       <Stack.Screen name="transcript" />
       <Stack.Screen name="clearance" />
+      <Stack.Screen name="clearance-inbox" />
     </Stack>
   );
 }
