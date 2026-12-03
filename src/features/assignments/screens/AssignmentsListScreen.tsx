@@ -62,7 +62,7 @@ export const AssignmentsListScreen: React.FC = () => {
       style={styles.container}
       disableBottomPadding={true}
     >
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+      <StatusBar barStyle="dark-content" />
       <Text style={styles.subtitle}>
         {isStaff ? "Assignments you've posted and their submissions" : "Track and submit your coursework tasks"}
       </Text>

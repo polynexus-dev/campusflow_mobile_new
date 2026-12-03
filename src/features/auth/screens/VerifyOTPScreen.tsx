@@ -66,7 +66,7 @@ export const VerifyOTPScreen: React.FC = () => {
 
   const otpLength = 6;
   const otpArray = Array(otpLength).fill(0);
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   // Mask Email Helper
   const maskEmail = (emailStr: string) => {

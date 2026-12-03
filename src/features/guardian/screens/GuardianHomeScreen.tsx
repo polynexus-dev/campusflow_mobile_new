@@ -183,9 +183,9 @@ export const GuardianHomeScreen: React.FC = () => {
           renderItem={renderChild}
           contentContainerStyle={[s.listContent, { paddingTop: 16 }]}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); fetchData(); }} />}
-          ListHeaderComponent={error ? <Text style={s.errorText}>{error}</Text> : null}
+          ListHeaderComponent={error ? <Text style={s.errorText}>{error}</Text> : undefined}
           ListEmptyComponent={
-            error ? null : (
+            error ? undefined : (
               <Text style={s.emptyText}>No children linked yet. Tap "Link a child" to add one.</Text>
             )
           }
