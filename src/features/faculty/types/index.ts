@@ -122,21 +122,71 @@ export interface ValuationBundle {
   }>;
 }
 
-export interface LeaveApplicationPayload {
+export interface LeaveTypeItem {
+  id: number;
+  name: string;
+  code: string;
+  max_days?: number;
+  is_paid?: boolean;
+  applicable_to?: string;
+  carry_forward?: boolean;
+  description?: string;
+}
+
+export interface LeaveBalanceItem {
+  id?: number;
+  leave_type?: string;
+  leave_type_name?: string;
+  leave_code?: string;
+  code?: string;
+  allocated?: number;
+  total_days?: number;
+  max_days?: number;
+  used?: number;
+  used_days?: number;
+  remaining?: number;
+  remaining_days?: number;
+  balance?: number;
+}
+
+export interface FacultyLeaveRecord {
+  id: number;
   leave_type: string;
+  leave_code?: string;
+  start_date: string;
+  end_date: string;
+  num_days?: number;
+  reason: string;
+  status: string;
+  approved_by?: string | null;
+  rejection_reason?: string | null;
+  applied_on?: string;
+  reviewed_on?: string | null;
+}
+
+export interface LeaveApprovalRequest {
+  id: number;
+  user_id?: number;
+  username?: string;
+  full_name?: string;
+  leave_type: string;
+  leave_code?: string;
+  start_date: string;
+  end_date: string;
+  num_days?: number;
+  reason: string;
+  status: string;
+  approved_by?: string | null;
+  rejection_reason?: string | null;
+  applied_on?: string;
+  reviewed_on?: string | null;
+  requester_role?: string;
+  can_act?: boolean;
+}
+
+export interface LeaveApplicationPayload {
+  leave_type_id: number;
   start_date: string;
   end_date: string;
   reason: string;
-  substitute_faculty_id?: number;
-}
-
-export interface SubstitutionRequest {
-  id: number;
-  applicant_name: string;
-  applicant_department?: string;
-  date_from: string;
-  date_to: string;
-  reason: string;
-  course_details?: string;
-  status: "pending" | "approved" | "rejected";
 }

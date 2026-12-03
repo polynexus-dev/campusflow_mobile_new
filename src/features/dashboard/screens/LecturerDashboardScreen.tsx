@@ -94,7 +94,7 @@ export const LecturerDashboardScreen: React.FC = () => {
   const [deviceResetsCount, setDeviceResetsCount] = useState<number>(0);
   const [revaluationsCount, setRevaluationsCount] = useState<number>(0);
   const [clearanceInboxCount, setClearanceInboxCount] = useState<number>(0);
-  const [substitutionRequestsCount, setSubstitutionRequestsCount] = useState<number>(0);
+  const [leaveApprovalsCount, setLeaveApprovalsCount] = useState<number>(0);
 
   // UI Interactive States
   const [showMoreActions, setShowMoreActions] = useState(false);
@@ -187,13 +187,13 @@ export const LecturerDashboardScreen: React.FC = () => {
 
       // 3. Fetch Pending Actions in Parallel
       try {
-        const [disputes, assignments, resets, revaluations, clearance, substitutes, resetsList] = await Promise.allSettled([
+        const [disputes, assignments, resets, revaluations, clearance, leaveApprovals, resetsList] = await Promise.allSettled([
           facultyApi.getPendingAttendanceRequests(activeLectureId),
           facultyApi.getAssignments(),
           facultyApi.getPendingDeviceResetsCount(),
           facultyApi.getPendingRevaluationsCount(),
           facultyApi.getClearanceInboxSummary(),
-          facultyApi.getSubstitutionRequests(),
+          facultyApi.getLeaveApprovals(),
           facultyApi.getDeviceResets(),
         ]);
 
@@ -216,9 +216,11 @@ export const LecturerDashboardScreen: React.FC = () => {
         if (clearance.status === "fulfilled" && typeof clearance.value?.pending_count === "number") {
           setClearanceInboxCount(clearance.value.pending_count);
         }
-        if (substitutes.status === "fulfilled" && Array.isArray(substitutes.value)) {
-          const pendingSubs = substitutes.value.filter((s: any) => s.status === "pending").length;
-          setSubstitutionRequestsCount(pendingSubs);
+        if (leaveApprovals.status === "fulfilled" && Array.isArray(leaveApprovals.value)) {
+          const pendingApprovals = leaveApprovals.value.filter(
+            (r) => r.can_act && (r.status || "").toLowerCase() === "pending"
+          ).length;
+          setLeaveApprovalsCount(pendingApprovals);
         }
         if (resetsList.status === "fulfilled" && Array.isArray(resetsList.value)) {
           setDeviceResetRequests(resetsList.value);
@@ -445,11 +447,11 @@ export const LecturerDashboardScreen: React.FC = () => {
       route: ROUTES.FACULTY.CLEARANCE,
     },
     {
-      id: "substitutions",
-      title: "Peer Leave Substitutions",
-      count: substitutionRequestsCount,
+      id: "leave-approvals",
+      title: "Leave Approvals",
+      count: leaveApprovalsCount,
       unit: "pending",
-      icon: "swap-horiz",
+      icon: "event-note",
       color: "#8F4200",
       bgColor: "#FFF2EB",
       route: ROUTES.FACULTY.LEAVE,

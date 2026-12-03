@@ -1,11 +1,14 @@
 import httpClient from "@services/api/httpClient";
 import type {
   DeviceResetRequest,
+  FacultyLeaveRecord,
   LeaveApplicationPayload,
+  LeaveApprovalRequest,
+  LeaveBalanceItem,
+  LeaveTypeItem,
   ManualAttendanceRequest,
   ScheduleSlot,
   StudentRosterItem,
-  SubstitutionRequest,
   SyllabusTopic,
   TodayScheduleResponse,
   ValuationBundle,
@@ -366,41 +369,67 @@ export const facultyApi = {
     return response.data;
   },
 
-  // Feature 10: Leaves, Peer Substitutions & Profile
+  // Feature 10: Leaves & Approvals
+  getLeaveTypes: async (): Promise<LeaveTypeItem[]> => {
+    const response = await httpClient.get("/leave/types/");
+    const data = response.data;
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.results)) return data.results;
+    if (data && typeof data === "object" && "id" in data) return [data];
+    return [];
+  },
+
+  getMyLeavesSummary: async (): Promise<{
+    balances: LeaveBalanceItem[];
+    requests: FacultyLeaveRecord[];
+  }> => {
+    const response = await httpClient.get("/leave/my/");
+    const data = response.data || {};
+    let balances: LeaveBalanceItem[] = Array.isArray(data.balances) ? data.balances : [];
+    const requests: FacultyLeaveRecord[] = Array.isArray(data.requests)
+      ? data.requests
+      : Array.isArray(data)
+      ? data
+      : [];
+
+    if (balances.length === 0) {
+      try {
+        const balRes = await httpClient.get("/leave/balance/");
+        if (Array.isArray(balRes.data)) {
+          balances = balRes.data;
+        } else if (Array.isArray(balRes.data?.results)) {
+          balances = balRes.data.results;
+        }
+      } catch {
+        // Optional fallback if no balances allocated yet
+      }
+    }
+
+    return { balances, requests };
+  },
+
   applyLeave: async (payload: LeaveApplicationPayload) => {
-    const response = await httpClient.post("/leave/applications/", payload);
+    const response = await httpClient.post("/leave/request/", payload);
     return response.data;
   },
 
-  getMyLeaves: async () => {
-    try {
-      const response = await httpClient.get("/leave/my-leaves/");
-      return Array.isArray(response.data) ? response.data : response.data.results || response.data.requests || [];
-    } catch (err: any) {
-      if (err?.response?.status === 404) {
-        // Fallback to legacy endpoint if backend has not renamed
-        const legacy = await httpClient.get("/leave/my/");
-        return legacy.data.requests || legacy.data || [];
-      }
-      throw err;
-    }
+  getMyLeaves: async (): Promise<FacultyLeaveRecord[]> => {
+    const response = await httpClient.get("/leave/my/");
+    return response.data?.requests || (Array.isArray(response.data) ? response.data : []);
   },
 
-  getSubstitutionRequests: async (): Promise<SubstitutionRequest[]> => {
-    try {
-      const response = await httpClient.get("/leave/requests/");
-      const list = Array.isArray(response.data)
-        ? response.data
-        : response.data?.results || [];
-      return list.filter((item: any) => item?.substitute_for || item?.is_substitution);
-    } catch {
-      return [];
-    }
+  getLeaveApprovals: async (): Promise<LeaveApprovalRequest[]> => {
+    const response = await httpClient.get("/leave/requests/");
+    const data = response.data;
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.results)) return data.results;
+    return [];
   },
 
-  respondToSubstitution: async (requestId: number, status: "approved" | "rejected") => {
-    const response = await httpClient.post(`/leave/substitute/${requestId}/respond/`, {
-      status,
+  actionLeaveRequest: async (requestId: number, action: "approve" | "reject") => {
+    const response = await httpClient.post("/leave/action/", {
+      request_id: requestId,
+      action,
     });
     return response.data;
   },

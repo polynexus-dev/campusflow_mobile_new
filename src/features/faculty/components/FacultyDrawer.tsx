@@ -283,14 +283,14 @@ export const FacultyDrawer: React.FC<FacultyDrawerProps> = ({
                 <Text style={styles.navTitle}>Face Registration</Text>
               </TouchableOpacity>
 
-              {/* 3. Leaves & Substitutions */}
+              {/* 3. Leave Management */}
               <TouchableOpacity
                 onPress={() => handleNavigate(ROUTES.FACULTY.LEAVE)}
                 activeOpacity={0.7}
                 style={styles.navItem}
               >
                 <MaterialIcons name="event-note" size={20} color="#4A4455" style={styles.navIcon} />
-                <Text style={styles.navTitle}>Leaves & Substitutions</Text>
+                <Text style={styles.navTitle}>Leave Management</Text>
               </TouchableOpacity>
 
               {/* 4. Device Lock Resets */}

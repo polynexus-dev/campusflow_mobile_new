@@ -1,414 +1,709 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  View,
-  Text,
-  TouchableOpacity,
-  FlatList,
   ActivityIndicator,
   Alert,
-  TextInput,
-  StatusBar,
-  Platform,
+  FlatList,
+  RefreshControl,
   ScrollView,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Feather } from "@expo/vector-icons";
-import { facultyApi } from "../api/facultyApi";
-import type { SubstitutionRequest } from "../types";
 import { BottomSheet } from "@/shared/ui/BottomSheet";
+import { facultyApi } from "../api/facultyApi";
+import type {
+  FacultyLeaveRecord,
+  LeaveApprovalRequest,
+  LeaveBalanceItem,
+  LeaveTypeItem,
+} from "../types";
 
-export const FacultyLeaveHubScreen: React.FC = () => {
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function getTodayIso(): string {
+  return new Date().toISOString().split("T")[0];
+}
+
+function getStatusBadgeStyle(status?: string) {
+  const normalized = (status || "pending").toLowerCase();
+  if (normalized === "approved") {
+    return {
+      bg: "#ECFDF5",
+      border: "#A7F3D0",
+      text: "#047857",
+      label: "Approved",
+    };
+  }
+  if (normalized === "rejected") {
+    return {
+      bg: "#FFF1F2",
+      border: "#FECDD3",
+      text: "#BE123C",
+      label: "Rejected",
+    };
+  }
+  return {
+    bg: "#FFFBEB",
+    border: "#FDE68A",
+    text: "#B45309",
+    label: status || "Pending",
+  };
+}
+
+function extractApiError(err: any, fallback: string): string {
+  const data = err?.response?.data;
+  if (typeof data === "string" && data.trim()) return data;
+  if (data?.detail) return String(data.detail);
+  if (data?.error) return String(data.error);
+  if (data?.message) return String(data.message);
+  if (data && typeof data === "object") {
+    const firstKey = Object.keys(data)[0];
+    const val = firstKey ? data[firstKey] : null;
+    if (Array.isArray(val) && val[0]) return `${firstKey}: ${val[0]}`;
+    if (typeof val === "string") return `${firstKey}: ${val}`;
+  }
+  return err?.message || fallback;
+}
+
+export const FacultyLeaveHubScreen = () => {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const [activeTab, setActiveTab] = useState<"my_leaves" | "substitutions">("my_leaves");
+  const [activeTab, setActiveTab] = useState<"my" | "approvals">("my");
 
-  // My Leaves state
-  const [myLeaves, setMyLeaves] = useState<any[]>([]);
-  const [loadingLeaves, setLoadingLeaves] = useState(true);
+  const [balances, setBalances] = useState<LeaveBalanceItem[]>([]);
+  const [myLeaves, setMyLeaves] = useState<FacultyLeaveRecord[]>([]);
+  const [leaveTypes, setLeaveTypes] = useState<LeaveTypeItem[]>([]);
+  const [approvalRequests, setApprovalRequests] = useState<LeaveApprovalRequest[]>([]);
 
-  // Substitutions state
-  const [substitutions, setSubstitutions] = useState<SubstitutionRequest[]>([]);
-  const [loadingSubstitutions, setLoadingSubstitutions] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [actionLoadingId, setActionLoadingId] = useState<number | null>(null);
 
-  // Apply Leave Modal
+  // Apply Modal state
   const [applyModalVisible, setApplyModalVisible] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [leaveType, setLeaveType] = useState("Casual Leave");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [selectedTypeId, setSelectedTypeId] = useState<number | null>(null);
+  const [startDate, setStartDate] = useState(getTodayIso());
+  const [endDate, setEndDate] = useState(getTodayIso());
   const [reason, setReason] = useState("");
-  const [substituteId, setSubstituteId] = useState("");
+  const [applying, setApplying] = useState(false);
 
-  const fetchMyLeaves = useCallback(async () => {
-    setLoadingLeaves(true);
-    try {
-      const data = await facultyApi.getMyLeaves();
-      const list = Array.isArray(data) ? data : data?.results || [];
-      setMyLeaves(list);
-    } catch (err: any) {
-      console.error("Failed to load my leaves:", err);
-    } finally {
-      setLoadingLeaves(false);
+  const loadLeaveData = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
     }
-  }, []);
 
-  const fetchSubstitutions = useCallback(async () => {
-    setLoadingSubstitutions(true);
     try {
-      const data = await facultyApi.getSubstitutionRequests();
-      setSubstitutions(data);
-    } catch (err: any) {
-      console.error("Failed to load substitution requests:", err);
+      const [summaryRes, typesRes, approvalsRes] = await Promise.allSettled([
+        facultyApi.getMyLeavesSummary(),
+        facultyApi.getLeaveTypes(),
+        facultyApi.getLeaveApprovals(),
+      ]);
+
+      if (summaryRes.status === "fulfilled") {
+        setBalances(summaryRes.value.balances);
+        setMyLeaves(summaryRes.value.requests);
+      }
+
+      if (typesRes.status === "fulfilled") {
+        const types = typesRes.value;
+        setLeaveTypes(types);
+        setSelectedTypeId((prev) => {
+          if (prev && types.some((t) => t.id === prev)) return prev;
+          return types[0]?.id ?? null;
+        });
+      }
+
+      if (approvalsRes.status === "fulfilled") {
+        setApprovalRequests(approvalsRes.value);
+      }
     } finally {
-      setLoadingSubstitutions(false);
+      setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchMyLeaves();
-    fetchSubstitutions();
-  }, [fetchMyLeaves, fetchSubstitutions]);
+    loadLeaveData();
+  }, [loadLeaveData]);
+
+  const actionableCount = useMemo(
+    () =>
+      approvalRequests.filter(
+        (item) => item.can_act && (item.status || "").toLowerCase() === "pending"
+      ).length,
+    [approvalRequests]
+  );
+
+  const openApplyModal = () => {
+    const today = getTodayIso();
+    setStartDate(today);
+    setEndDate(today);
+    setReason("");
+    if (!selectedTypeId && leaveTypes.length > 0) {
+      setSelectedTypeId(leaveTypes[0].id);
+    }
+    setApplyModalVisible(true);
+  };
 
   const handleApplyLeave = async () => {
-    if (!startDate.trim() || !endDate.trim() || !reason.trim()) {
-      Alert.alert("Missing Fields", "Start date, end date, and reason are required.");
+    if (!selectedTypeId) {
+      Alert.alert("Leave Type Required", "Please select a leave type.");
+      return;
+    }
+    const cleanStart = startDate.trim();
+    const cleanEnd = endDate.trim();
+    const cleanReason = reason.trim();
+
+    if (!DATE_REGEX.test(cleanStart) || !DATE_REGEX.test(cleanEnd)) {
+      Alert.alert("Invalid Date Format", "Please enter dates in YYYY-MM-DD format.");
+      return;
+    }
+    if (cleanEnd < cleanStart) {
+      Alert.alert("Invalid Range", "End date cannot be earlier than start date.");
+      return;
+    }
+    if (!cleanReason) {
+      Alert.alert("Reason Required", "Please provide a reason for your leave request.");
       return;
     }
 
     setApplying(true);
     try {
       await facultyApi.applyLeave({
-        leave_type: leaveType,
-        start_date: startDate.trim(),
-        end_date: endDate.trim(),
-        reason: reason.trim(),
-        substitute_faculty_id: substituteId.trim() ? Number(substituteId.trim()) : undefined,
+        leave_type_id: selectedTypeId,
+        start_date: cleanStart,
+        end_date: cleanEnd,
+        reason: cleanReason,
       });
-
-      Alert.alert("Application Submitted", "Your leave application has been routed for approval.");
+      Alert.alert("Submitted", "Your leave request has been submitted.");
       setApplyModalVisible(false);
-      setStartDate("");
-      setEndDate("");
       setReason("");
-      setSubstituteId("");
-      fetchMyLeaves();
+      loadLeaveData(true);
     } catch (err: any) {
-      Alert.alert(
-        "Application Failed",
-        err.response?.data?.error || err.message || "Failed to submit leave application."
-      );
+      Alert.alert("Submission Failed", extractApiError(err, "Unable to apply for leave."));
     } finally {
       setApplying(false);
     }
   };
 
-  const handleRespondSubstitution = async (id: number, status: "approved" | "rejected") => {
-    setActionLoadingId(id);
+  const handleLeaveAction = async (requestId: number, action: "approve" | "reject") => {
+    setActionLoadingId(requestId);
     try {
-      await facultyApi.respondToSubstitution(id, status);
-      Alert.alert("Response Recorded", `You have ${status} the peer substitution request.`);
-      setSubstitutions((prev) =>
-        prev.map((s) => (s.id === id ? { ...s, status } : s))
+      await facultyApi.actionLeaveRequest(requestId, action);
+      Alert.alert(
+        action === "approve" ? "Approved" : "Rejected",
+        `Leave request has been ${action === "approve" ? "approved" : "rejected"}.`
       );
+      loadLeaveData(true);
     } catch (err: any) {
-      Alert.alert("Action Failed", err.message || "Failed to respond to substitution.");
+      Alert.alert("Action Failed", extractApiError(err, "Unable to process leave action."));
     } finally {
       setActionLoadingId(null);
     }
   };
 
-  return (
-    <View className="flex-1 bg-[#F8FAFC]">
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+  const renderBalanceSection = () => {
+    if (balances.length > 0) {
+      return (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: 10 }}
+        >
+          {balances.map((item, idx) => {
+            const label = item.leave_type || item.leave_type_name || "Leave";
+            const code = item.leave_code || item.code;
+            const remaining =
+              item.remaining ?? item.remaining_days ?? item.balance ?? 0;
+            const total = item.allocated ?? item.total_days ?? item.max_days;
 
+            return (
+              <View
+                key={`${code || label}-${idx}`}
+                style={{
+                  backgroundColor: "#F4F3F6",
+                  borderColor: "#DCD9E4",
+                  borderWidth: 1,
+                }}
+                className="min-w-[120px] rounded-2xl px-3.5 py-2.5"
+              >
+                <View className="flex-row items-center justify-between mb-1">
+                  <Text
+                    style={{ color: "#5300B7" }}
+                    className="text-lg font-black"
+                  >
+                    {remaining}
+                    {total !== undefined ? (
+                      <Text style={{ color: "#64748B" }} className="text-xs font-semibold">
+                        /{total}
+                      </Text>
+                    ) : null}
+                  </Text>
+                  {code ? (
+                    <View
+                      style={{
+                        backgroundColor: "#FFFFFF",
+                        borderColor: "#DCD9E4",
+                        borderWidth: 1,
+                      }}
+                      className="px-1.5 py-0.5 rounded-md ml-2"
+                    >
+                      <Text style={{ color: "#334155" }} className="text-[10px] font-bold">
+                        {code}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text
+                  style={{ color: "#334155" }}
+                  className="text-[11px] font-bold"
+                  numberOfLines={1}
+                >
+                  {label}
+                </Text>
+              </View>
+            );
+          })}
+        </ScrollView>
+      );
+    }
+
+    return (
+      <View
+        style={{
+          backgroundColor: "#F4F3F6",
+          borderColor: "#DCD9E4",
+          borderWidth: 1,
+        }}
+        className="rounded-2xl px-3.5 py-2.5 flex-row items-center justify-between"
+      >
+        <View className="flex-row items-center flex-1 mr-2">
+          <Feather name="info" size={14} color="#5300B7" />
+          <Text style={{ color: "#334155" }} className="text-xs font-semibold ml-2">
+            No leave balances allocated yet
+          </Text>
+        </View>
+        {leaveTypes.length > 0 ? (
+          <View
+            style={{
+              backgroundColor: "#FFFFFF",
+              borderColor: "#DCD9E4",
+              borderWidth: 1,
+            }}
+            className="px-2 py-0.5 rounded-lg"
+          >
+            <Text style={{ color: "#5300B7" }} className="text-[11px] font-bold">
+              {leaveTypes.length} Leave {leaveTypes.length === 1 ? "Type" : "Types"}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
+  return (
+    <View style={{ flex: 1, backgroundColor: "#F8FAFC" }}>
       {/* Header */}
       <View
         style={{
-          paddingTop: Platform.OS === "ios" ? insets.top + 10 : insets.top + 14,
-          paddingBottom: 14,
+          paddingTop: Math.max(insets.top + 8, 20),
+          backgroundColor: "#FFFFFF",
+          borderBottomWidth: 1,
+          borderBottomColor: "#DCD9E4",
         }}
-        className="bg-white border-b border-slate-100 px-6 flex-row items-center justify-between"
+        className="px-5 pb-4"
       >
-        <View className="flex-row items-center">
-          <TouchableOpacity
-            onPress={() => router.back()}
-            activeOpacity={0.7}
-            className="w-10 h-10 rounded-full bg-slate-50 border border-slate-100 items-center justify-center mr-3"
-          >
-            <Feather name="arrow-left" size={18} color="#1e293b" />
-          </TouchableOpacity>
-          <View>
-            <Text className="text-slate-800 font-black text-lg">Leave Hub</Text>
-            <Text className="text-slate-400 text-xs font-semibold">Leaves & peer substitutions</Text>
-          </View>
-        </View>
-
-        <TouchableOpacity
-          onPress={() => setApplyModalVisible(true)}
-          activeOpacity={0.8}
-          className="bg-[#5300B7] px-3.5 py-2 rounded-xl flex-row items-center shadow-sm"
-        >
-          <Feather name="plus" size={14} color="#FFF" className="mr-1" />
-          <Text className="text-white text-xs font-black">Apply</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Segmented Switcher Tabs */}
-      <View className="bg-white px-6 py-2.5 border-b border-slate-100">
-        <View className="bg-slate-100 p-1 rounded-xl flex-row">
-          <TouchableOpacity
-            onPress={() => setActiveTab("my_leaves")}
-            activeOpacity={0.8}
-            className={`flex-1 py-2 rounded-lg items-center justify-center ${
-              activeTab === "my_leaves" ? "bg-white shadow-sm" : ""
-            }`}
-          >
-            <Text
-              className={`text-xs font-black ${
-                activeTab === "my_leaves" ? "text-[#5300B7]" : "text-slate-500"
-              }`}
-            >
-              My Leaves
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={() => setActiveTab("substitutions")}
-            activeOpacity={0.8}
-            className={`flex-1 py-2 rounded-lg items-center justify-center flex-row ${
-              activeTab === "substitutions" ? "bg-white shadow-sm" : ""
-            }`}
-          >
-            <Text
-              className={`text-xs font-black ${
-                activeTab === "substitutions" ? "text-[#5300B7]" : "text-slate-500"
-              }`}
-            >
-              Substitution Requests
-            </Text>
-            {substitutions.filter((s) => s.status === "pending").length > 0 && (
-              <View className="ml-1.5 w-4 h-4 rounded-full bg-rose-500 items-center justify-center">
-                <Text className="text-white text-[9px] font-black">
-                  {substitutions.filter((s) => s.status === "pending").length}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Content for Tab 1: My Leaves */}
-      {activeTab === "my_leaves" && (
-        <View className="flex-1">
-          {/* Quick Balance Cards */}
-          <View className="p-6 pb-2 flex-row gap-3">
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-100 shadow-sm">
-              <Text className="text-slate-400 text-[10px] font-bold uppercase">Casual</Text>
-              <Text className="text-[#5300B7] text-xl font-black mt-0.5">8</Text>
-              <Text className="text-slate-400 text-[10px] font-semibold mt-0.5">days left</Text>
-            </View>
-
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-100 shadow-sm">
-              <Text className="text-slate-400 text-[10px] font-bold uppercase">Sick</Text>
-              <Text className="text-emerald-600 text-xl font-black mt-0.5">12</Text>
-              <Text className="text-slate-400 text-[10px] font-semibold mt-0.5">days left</Text>
-            </View>
-
-            <View className="flex-1 bg-white p-3.5 rounded-2xl border border-slate-100 shadow-sm">
-              <Text className="text-slate-400 text-[10px] font-bold uppercase">Earned</Text>
-              <Text className="text-blue-600 text-xl font-black mt-0.5">15</Text>
-              <Text className="text-slate-400 text-[10px] font-semibold mt-0.5">days left</Text>
-            </View>
-          </View>
-
-          {loadingLeaves ? (
-            <View className="flex-1 items-center justify-center">
-              <ActivityIndicator size="large" color="#5300B7" />
-              <Text className="text-slate-400 text-xs font-bold mt-2">Loading leave history...</Text>
-            </View>
-          ) : myLeaves.length === 0 ? (
-            <View className="flex-1 items-center justify-center px-8">
-              <Feather name="calendar" size={40} color="#cbd5e1" />
-              <Text className="text-slate-700 font-extrabold text-base mt-3">No Leave Applications</Text>
-              <Text className="text-slate-400 text-xs text-center mt-1">
-                You haven't submitted any leave applications yet.
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={myLeaves}
-              keyExtractor={(item) => item.id?.toString() || Math.random().toString()}
-              contentContainerStyle={{ padding: 24, paddingBottom: 40 }}
-              renderItem={({ item }) => {
-                const status = (item.status || "Pending").toLowerCase();
-                const isApproved = status === "approved";
-                const isRejected = status === "rejected";
-
-                return (
-                  <View className="bg-white rounded-2xl p-4 mb-3 border border-slate-100 shadow-sm">
-                    <View className="flex-row items-center justify-between mb-2">
-                      <View className="bg-purple-50 px-2.5 py-1 rounded-md">
-                        <Text className="text-[#5300B7] text-xs font-extrabold">
-                          {item.leave_type || "Leave"}
-                        </Text>
-                      </View>
-                      <View
-                        className={`px-2.5 py-0.5 rounded-md ${
-                          isApproved
-                            ? "bg-emerald-50"
-                            : isRejected
-                            ? "bg-rose-50"
-                            : "bg-amber-50"
-                        }`}
-                      >
-                        <Text
-                          className={`text-xs font-black uppercase tracking-wider ${
-                            isApproved
-                              ? "text-emerald-700"
-                              : isRejected
-                              ? "text-rose-700"
-                              : "text-amber-800"
-                          }`}
-                        >
-                          {item.status || "Pending"}
-                        </Text>
-                      </View>
-                    </View>
-
-                    <Text className="text-slate-800 font-bold text-sm mb-1">
-                      {item.start_date} → {item.end_date}
-                    </Text>
-                    <Text className="text-slate-500 text-xs italic">
-                      "{item.reason}"
-                    </Text>
-                  </View>
-                );
+        <View className="flex-row items-center justify-between mb-3.5">
+          <View className="flex-row items-center flex-1 mr-3">
+            <TouchableOpacity
+              onPress={() => router.back()}
+              style={{
+                backgroundColor: "#F4F3F6",
+                borderColor: "#DCD9E4",
+                borderWidth: 1,
               }}
-            />
-          )}
-        </View>
-      )}
-
-      {/* Content for Tab 2: Substitution Requests */}
-      {activeTab === "substitutions" && (
-        <View className="flex-1">
-          {loadingSubstitutions ? (
-            <View className="flex-1 items-center justify-center">
-              <ActivityIndicator size="large" color="#5300B7" />
-              <Text className="text-slate-400 text-xs font-bold mt-2">Loading peer requests...</Text>
-            </View>
-          ) : substitutions.length === 0 ? (
-            <View className="flex-1 items-center justify-center px-8">
-              <Feather name="user-check" size={40} color="#cbd5e1" />
-              <Text className="text-slate-700 font-extrabold text-base mt-3">No Substitution Requests</Text>
-              <Text className="text-slate-400 text-xs text-center mt-1">
-                Colleagues who designate you as substitute will appear here for your confirmation.
+              className="w-9 h-9 rounded-full items-center justify-center mr-3"
+              accessibilityLabel="Go back"
+            >
+              <Feather name="chevron-left" size={20} color="#0F172A" />
+            </TouchableOpacity>
+            <View className="flex-1">
+              <Text style={{ color: "#0F172A" }} className="text-xl font-black tracking-tight">
+                Leave Management
+              </Text>
+              <Text style={{ color: "#64748B" }} className="text-xs font-medium mt-0.5">
+                Apply for leave and review requests
               </Text>
             </View>
-          ) : (
-            <FlatList
-              data={substitutions}
-              keyExtractor={(item) => item.id.toString()}
-              contentContainerStyle={{ padding: 24, paddingBottom: 40 }}
-              renderItem={({ item }) => {
-                const isPending = item.status === "pending";
-                const isBusy = actionLoadingId === item.id;
+          </View>
 
-                return (
-                  <View className="bg-white rounded-2xl p-4 mb-3 border border-slate-100 shadow-sm">
-                    <View className="flex-row items-center justify-between mb-2">
-                      <View className="flex-row items-center flex-1 mr-2">
-                        <View className="w-8 h-8 rounded-full bg-purple-100 items-center justify-center mr-2.5">
-                          <Text className="text-[#5300B7] text-xs font-black">
-                            {item.applicant_name[0]?.toUpperCase() || "P"}
-                          </Text>
-                        </View>
-                        <View className="flex-1">
-                          <Text className="text-slate-800 font-black text-sm" numberOfLines={1}>
-                            {item.applicant_name}
-                          </Text>
-                          <Text className="text-slate-400 text-[11px] font-semibold">
-                            {item.applicant_department || "Department Colleague"}
-                          </Text>
-                        </View>
-                      </View>
+          <TouchableOpacity
+            onPress={openApplyModal}
+            activeOpacity={0.85}
+            style={{ backgroundColor: "#5300B7" }}
+            className="px-3.5 py-2 rounded-xl flex-row items-center"
+          >
+            <Feather name="plus" size={14} color="#FFFFFF" />
+            <Text className="text-white text-xs font-extrabold ml-1">Apply</Text>
+          </TouchableOpacity>
+        </View>
 
+        {/* Live Leave Balances */}
+        <View className="mb-3.5">{renderBalanceSection()}</View>
+
+        {/* Segment Tab Toggle */}
+        <View
+          style={{
+            backgroundColor: "#F4F3F6",
+            borderColor: "#DCD9E4",
+            borderWidth: 1,
+          }}
+          className="flex-row p-1 rounded-xl"
+        >
+          <TouchableOpacity
+            onPress={() => setActiveTab("my")}
+            style={
+              activeTab === "my"
+                ? { backgroundColor: "#FFFFFF", borderColor: "#DCD9E4", borderWidth: 1 }
+                : undefined
+            }
+            className="flex-1 py-2 rounded-lg items-center justify-center"
+          >
+            <Text
+              style={{ color: activeTab === "my" ? "#5300B7" : "#475569" }}
+              className="text-xs font-extrabold"
+            >
+              My Leaves ({myLeaves.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => setActiveTab("approvals")}
+            style={
+              activeTab === "approvals"
+                ? { backgroundColor: "#FFFFFF", borderColor: "#DCD9E4", borderWidth: 1 }
+                : undefined
+            }
+            className="flex-1 py-2 rounded-lg items-center justify-center flex-row"
+          >
+            <Text
+              style={{ color: activeTab === "approvals" ? "#5300B7" : "#475569" }}
+              className="text-xs font-extrabold"
+            >
+              Approvals ({approvalRequests.length})
+            </Text>
+            {actionableCount > 0 ? (
+              <View
+                style={{ backgroundColor: "#5300B7" }}
+                className="w-4 h-4 rounded-full items-center justify-center ml-1.5"
+              >
+                <Text className="text-white text-[9px] font-black">{actionableCount}</Text>
+              </View>
+            ) : null}
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Body */}
+      {loading ? (
+        <View className="flex-1 items-center justify-center">
+          <ActivityIndicator size="large" color="#5300B7" />
+          <Text style={{ color: "#64748B" }} className="text-xs font-bold mt-2.5">
+            Loading leave records...
+          </Text>
+        </View>
+      ) : activeTab === "my" ? (
+        myLeaves.length === 0 ? (
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: 32 }}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadLeaveData(true)}
+                tintColor="#5300B7"
+              />
+            }
+          >
+            <View className="items-center">
+              <View
+                style={{ backgroundColor: "#F4F3F6", borderColor: "#DCD9E4", borderWidth: 1 }}
+                className="w-16 h-16 rounded-2xl items-center justify-center mb-3"
+              >
+                <Feather name="calendar" size={28} color="#5300B7" />
+              </View>
+              <Text style={{ color: "#0F172A" }} className="text-base font-black">
+                No Leave Applications
+              </Text>
+              <Text style={{ color: "#64748B" }} className="text-xs text-center mt-1 leading-5">
+                Tap &quot;+ Apply&quot; above to submit a new faculty leave request.
+              </Text>
+            </View>
+          </ScrollView>
+        ) : (
+          <FlatList
+            data={myLeaves}
+            keyExtractor={(item) => item.id.toString()}
+            contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={() => loadLeaveData(true)}
+                tintColor="#5300B7"
+              />
+            }
+            renderItem={({ item }) => {
+              const badge = getStatusBadgeStyle(item.status);
+              return (
+                <View
+                  style={{
+                    backgroundColor: "#FFFFFF",
+                    borderColor: "#DCD9E4",
+                    borderWidth: 1,
+                  }}
+                  className="rounded-2xl p-4 mb-3"
+                >
+                  <View className="flex-row items-center justify-between mb-2.5">
+                    <View className="flex-row items-center flex-1 mr-2">
                       <View
-                        className={`px-2 py-0.5 rounded-md ${
-                          item.status === "approved"
-                            ? "bg-emerald-50"
-                            : item.status === "rejected"
-                            ? "bg-rose-50"
-                            : "bg-amber-50"
-                        }`}
+                        style={{
+                          backgroundColor: "#F5F0FF",
+                          borderColor: "#E2D4F8",
+                          borderWidth: 1,
+                        }}
+                        className="px-2.5 py-1 rounded-lg mr-2"
                       >
-                        <Text
-                          className={`text-[10px] font-black uppercase ${
-                            item.status === "approved"
-                              ? "text-emerald-700"
-                              : item.status === "rejected"
-                              ? "text-rose-700"
-                              : "text-amber-800"
-                          }`}
-                        >
-                          {item.status}
+                        <Text style={{ color: "#5300B7" }} className="text-[11px] font-extrabold">
+                          {item.leave_type}
+                          {item.leave_code ? ` (${item.leave_code})` : ""}
                         </Text>
                       </View>
-                    </View>
-
-                    <View className="bg-slate-50 p-2.5 rounded-xl my-2">
-                      <Text className="text-slate-700 text-xs font-bold mb-0.5">
-                        Dates: {item.date_from} → {item.date_to}
-                      </Text>
-                      {item.course_details ? (
-                        <Text className="text-[#5300B7] text-xs font-semibold mb-0.5">
-                          Class: {item.course_details}
+                      {item.num_days !== undefined ? (
+                        <Text style={{ color: "#64748B" }} className="text-[11px] font-bold">
+                          {item.num_days} {item.num_days === 1 ? "day" : "days"}
                         </Text>
                       ) : null}
-                      <Text className="text-slate-500 text-[11px] italic">
-                        "{item.reason}"
-                      </Text>
                     </View>
 
-                    {isPending && (
-                      <View className="flex-row gap-3 mt-2">
-                        <TouchableOpacity
-                          onPress={() => handleRespondSubstitution(item.id, "approved")}
-                          disabled={isBusy}
-                          className="flex-1 bg-emerald-600 py-2.5 rounded-xl items-center justify-center"
-                        >
-                          {isBusy ? (
-                            <ActivityIndicator size="small" color="#FFF" />
-                          ) : (
-                            <Text className="text-white text-xs font-extrabold">Accept ✓</Text>
-                          )}
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                          onPress={() => handleRespondSubstitution(item.id, "rejected")}
-                          disabled={isBusy}
-                          className="flex-1 bg-rose-600 py-2.5 rounded-xl items-center justify-center"
-                        >
-                          {isBusy ? (
-                            <ActivityIndicator size="small" color="#FFF" />
-                          ) : (
-                            <Text className="text-white text-xs font-extrabold">Decline ✕</Text>
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    )}
+                    <View
+                      style={{
+                        backgroundColor: badge.bg,
+                        borderColor: badge.border,
+                        borderWidth: 1,
+                      }}
+                      className="px-2.5 py-0.5 rounded-lg"
+                    >
+                      <Text
+                        style={{ color: badge.text }}
+                        className="text-[10px] font-black uppercase tracking-wider"
+                      >
+                        {badge.label}
+                      </Text>
+                    </View>
                   </View>
-                );
-              }}
+
+                  <View
+                    style={{
+                      backgroundColor: "#F4F3F6",
+                      borderColor: "#E8E6EE",
+                      borderWidth: 1,
+                    }}
+                    className="rounded-xl p-3"
+                  >
+                    <View className="flex-row items-center mb-1">
+                      <Feather name="calendar" size={12} color="#475569" />
+                      <Text style={{ color: "#0F172A" }} className="text-xs font-extrabold ml-1.5">
+                        {item.start_date} → {item.end_date}
+                      </Text>
+                    </View>
+                    <Text style={{ color: "#334155" }} className="text-xs leading-4">
+                      {item.reason}
+                    </Text>
+                  </View>
+
+                  {item.approved_by || item.rejection_reason || item.applied_on ? (
+                    <View className="flex-row items-center justify-between mt-2.5 pt-2 border-t border-slate-100">
+                      <Text style={{ color: "#64748B" }} className="text-[11px] font-medium">
+                        {item.applied_on ? `Applied ${item.applied_on.split("T")[0]}` : ""}
+                      </Text>
+                      {item.rejection_reason ? (
+                        <Text style={{ color: "#BE123C" }} className="text-[11px] font-semibold">
+                          Note: {item.rejection_reason}
+                        </Text>
+                      ) : item.approved_by ? (
+                        <Text style={{ color: "#047857" }} className="text-[11px] font-semibold">
+                          By {item.approved_by}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            }}
+          />
+        )
+      ) : approvalRequests.length === 0 ? (
+        <ScrollView
+          contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: 32 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadLeaveData(true)}
+              tintColor="#5300B7"
             />
-          )}
-        </View>
+          }
+        >
+          <View className="items-center">
+            <View
+              style={{ backgroundColor: "#F4F3F6", borderColor: "#DCD9E4", borderWidth: 1 }}
+              className="w-16 h-16 rounded-2xl items-center justify-center mb-3"
+            >
+              <Feather name="check-circle" size={28} color="#5300B7" />
+            </View>
+            <Text style={{ color: "#0F172A" }} className="text-base font-black">
+              No Approval Requests
+            </Text>
+            <Text style={{ color: "#64748B" }} className="text-xs text-center mt-1 leading-5">
+              Leave requests assigned for your review or visible to your role will appear here.
+            </Text>
+          </View>
+        </ScrollView>
+      ) : (
+        <FlatList
+          data={approvalRequests}
+          keyExtractor={(item) => item.id.toString()}
+          contentContainerStyle={{ padding: 20, paddingBottom: 40 }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => loadLeaveData(true)}
+              tintColor="#5300B7"
+            />
+          }
+          renderItem={({ item }) => {
+            const badge = getStatusBadgeStyle(item.status);
+            const isPending = (item.status || "").toLowerCase() === "pending";
+            const canAct = Boolean(item.can_act) && isPending;
+            const isBusy = actionLoadingId === item.id;
+            const displayName = item.full_name || item.username || "Staff Member";
+
+            return (
+              <View
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  borderColor: "#DCD9E4",
+                  borderWidth: 1,
+                }}
+                className="rounded-2xl p-4 mb-3"
+              >
+                <View className="flex-row items-center justify-between mb-2.5">
+                  <View className="flex-row items-center flex-1 mr-2">
+                    <View
+                      style={{
+                        backgroundColor: "#F5F0FF",
+                        borderColor: "#E2D4F8",
+                        borderWidth: 1,
+                      }}
+                      className="w-9 h-9 rounded-full items-center justify-center mr-2.5"
+                    >
+                      <Text style={{ color: "#5300B7" }} className="text-xs font-black">
+                        {displayName.charAt(0).toUpperCase()}
+                      </Text>
+                    </View>
+                    <View className="flex-1">
+                      <Text style={{ color: "#0F172A" }} className="text-sm font-black" numberOfLines={1}>
+                        {displayName}
+                      </Text>
+                      <Text style={{ color: "#64748B" }} className="text-[11px] font-semibold">
+                        {item.requester_role ? `${item.requester_role} • ` : ""}
+                        {item.leave_type}
+                        {item.leave_code ? ` (${item.leave_code})` : ""}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View
+                    style={{
+                      backgroundColor: badge.bg,
+                      borderColor: badge.border,
+                      borderWidth: 1,
+                    }}
+                    className="px-2.5 py-0.5 rounded-lg"
+                  >
+                    <Text
+                      style={{ color: badge.text }}
+                      className="text-[10px] font-black uppercase"
+                    >
+                      {badge.label}
+                    </Text>
+                  </View>
+                </View>
+
+                <View
+                  style={{
+                    backgroundColor: "#F4F3F6",
+                    borderColor: "#E8E6EE",
+                    borderWidth: 1,
+                  }}
+                  className="rounded-xl p-3"
+                >
+                  <Text style={{ color: "#0F172A" }} className="text-xs font-extrabold mb-1">
+                    {item.start_date} → {item.end_date}
+                    {item.num_days !== undefined ? ` (${item.num_days}d)` : ""}
+                  </Text>
+                  <Text style={{ color: "#334155" }} className="text-xs leading-4">
+                    {item.reason}
+                  </Text>
+                </View>
+
+                {canAct ? (
+                  <View className="flex-row gap-3 mt-3">
+                    <TouchableOpacity
+                      onPress={() => handleLeaveAction(item.id, "approve")}
+                      disabled={isBusy}
+                      style={{ backgroundColor: "#047857" }}
+                      className="flex-1 py-2.5 rounded-xl items-center justify-center"
+                    >
+                      {isBusy ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Text className="text-white text-xs font-extrabold">Approve</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => handleLeaveAction(item.id, "reject")}
+                      disabled={isBusy}
+                      style={{
+                        backgroundColor: "#FFF1F2",
+                        borderColor: "#FECDD3",
+                        borderWidth: 1,
+                      }}
+                      className="flex-1 py-2.5 rounded-xl items-center justify-center"
+                    >
+                      {isBusy ? (
+                        <ActivityIndicator size="small" color="#BE123C" />
+                      ) : (
+                        <Text style={{ color: "#BE123C" }} className="text-xs font-extrabold">
+                          Reject
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </View>
+            );
+          }}
+        />
       )}
 
-      {/* BOTTOMSHEET: Apply Leave */}
+      {/* BOTTOMSHEET: Apply for Leave */}
       <BottomSheet
         visible={applyModalVisible}
         onClose={() => setApplyModalVisible(false)}
@@ -416,81 +711,135 @@ export const FacultyLeaveHubScreen: React.FC = () => {
         maxHeight="85%"
       >
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>
-          {/* Leave Type */}
-          <Text className="text-slate-600 text-xs font-bold mb-1">Leave Type</Text>
-          <View className="flex-row gap-2 mb-3">
-            {["Casual Leave", "Medical Leave", "Earned Leave"].map((t) => (
-              <TouchableOpacity
-                key={t}
-                onPress={() => setLeaveType(t)}
-                className={`flex-1 py-2 rounded-xl border items-center justify-center ${
-                  leaveType === t ? "bg-[#5300B7] border-[#5300B7]" : "bg-slate-50 border-slate-200"
-                }`}
-              >
-                <Text
-                  className={`text-[11px] font-bold ${
-                    leaveType === t ? "text-white" : "text-slate-700"
-                  }`}
-                >
-                  {t.split(" ")[0]}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Text style={{ color: "#334155" }} className="text-xs font-bold mb-2">
+            Leave Type *
+          </Text>
+
+          {leaveTypes.length === 0 ? (
+            <View
+              style={{
+                backgroundColor: "#F4F3F6",
+                borderColor: "#DCD9E4",
+                borderWidth: 1,
+              }}
+              className="rounded-xl p-3 mb-4"
+            >
+              <Text style={{ color: "#64748B" }} className="text-xs font-medium">
+                No leave types available from server.
+              </Text>
+            </View>
+          ) : (
+            <View className="flex-row flex-wrap gap-2 mb-4">
+              {leaveTypes.map((type) => {
+                const isSelected = selectedTypeId === type.id;
+                return (
+                  <TouchableOpacity
+                    key={type.id}
+                    onPress={() => setSelectedTypeId(type.id)}
+                    style={{
+                      backgroundColor: isSelected ? "#5300B7" : "#F4F3F6",
+                      borderColor: isSelected ? "#5300B7" : "#DCD9E4",
+                      borderWidth: 1,
+                    }}
+                    className="px-3.5 py-2.5 rounded-xl"
+                  >
+                    <Text
+                      style={{ color: isSelected ? "#FFFFFF" : "#0F172A" }}
+                      className="text-xs font-extrabold"
+                    >
+                      {type.name} ({type.code})
+                    </Text>
+                    {type.max_days !== undefined ? (
+                      <Text
+                        style={{ color: isSelected ? "#E9D5FF" : "#64748B" }}
+                        className="text-[10px] font-semibold mt-0.5"
+                      >
+                        Max {type.max_days} days{type.is_paid ? " • Paid" : ""}
+                      </Text>
+                    ) : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
 
           {/* Dates */}
-          <View className="flex-row gap-3 mb-3">
+          <View className="flex-row gap-3 mb-3.5">
             <View className="flex-1">
-              <Text className="text-slate-600 text-xs font-bold mb-1">Start Date *</Text>
+              <Text style={{ color: "#334155" }} className="text-xs font-bold mb-1.5">
+                Start Date *
+              </Text>
               <TextInput
                 placeholder="YYYY-MM-DD"
+                placeholderTextColor="#94A3B8"
                 value={startDate}
                 onChangeText={setStartDate}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#F4F3F6",
+                  borderColor: "#DCD9E4",
+                  borderWidth: 1,
+                  color: "#0F172A",
+                }}
+                className="rounded-xl px-3.5 py-2.5 text-xs font-semibold"
               />
             </View>
 
             <View className="flex-1">
-              <Text className="text-slate-600 text-xs font-bold mb-1">End Date *</Text>
+              <Text style={{ color: "#334155" }} className="text-xs font-bold mb-1.5">
+                End Date *
+              </Text>
               <TextInput
                 placeholder="YYYY-MM-DD"
+                placeholderTextColor="#94A3B8"
                 value={endDate}
                 onChangeText={setEndDate}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800"
+                autoCapitalize="none"
+                style={{
+                  backgroundColor: "#F4F3F6",
+                  borderColor: "#DCD9E4",
+                  borderWidth: 1,
+                  color: "#0F172A",
+                }}
+                className="rounded-xl px-3.5 py-2.5 text-xs font-semibold"
               />
             </View>
           </View>
 
-          {/* Substitute Faculty ID */}
-          <Text className="text-slate-600 text-xs font-bold mb-1">Substitute Faculty Colleague ID</Text>
-          <TextInput
-            placeholder="e.g. 45 (Colleague Faculty ID)"
-            keyboardType="numeric"
-            value={substituteId}
-            onChangeText={setSubstituteId}
-            className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 mb-3"
-          />
-
           {/* Reason */}
-          <Text className="text-slate-600 text-xs font-bold mb-1">Reason for Leave *</Text>
+          <Text style={{ color: "#334155" }} className="text-xs font-bold mb-1.5">
+            Reason for Leave *
+          </Text>
           <TextInput
             placeholder="State your reason for leave..."
+            placeholderTextColor="#94A3B8"
             multiline
             numberOfLines={3}
             value={reason}
             onChangeText={setReason}
-            style={{ textAlignVertical: "top", minHeight: 70 }}
-            className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs text-slate-800 mb-4"
+            style={{
+              textAlignVertical: "top",
+              minHeight: 80,
+              backgroundColor: "#F4F3F6",
+              borderColor: "#DCD9E4",
+              borderWidth: 1,
+              color: "#0F172A",
+            }}
+            className="rounded-xl px-3.5 py-2.5 text-xs font-medium mb-4"
           />
 
           <TouchableOpacity
             onPress={handleApplyLeave}
-            disabled={applying}
-            activeOpacity={0.8}
-            className="bg-[#5300B7] py-3.5 rounded-xl items-center justify-center shadow-sm"
+            disabled={applying || leaveTypes.length === 0}
+            activeOpacity={0.85}
+            style={{
+              backgroundColor:
+                applying || leaveTypes.length === 0 ? "#94A3B8" : "#5300B7",
+            }}
+            className="py-3.5 rounded-xl items-center justify-center"
           >
             {applying ? (
-              <ActivityIndicator size="small" color="#FFF" />
+              <ActivityIndicator size="small" color="#FFFFFF" />
             ) : (
               <Text className="text-white font-extrabold text-sm">Submit Leave Request</Text>
             )}
