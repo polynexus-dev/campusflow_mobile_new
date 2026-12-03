@@ -185,17 +185,24 @@ export const attendanceApi = {
     return response.data;
   },
   // ── Lecturer Attendance Session Control ──
-  lecturerCheckIn: async (lectureId: number, latitude: number, longitude: number) => {
+  lecturerCheckIn: async (
+    lectureId: number,
+    latitude: number,
+    longitude: number,
+    geofenceRadiusM = 10
+  ) => {
     const response = await httpClient.post("/lecturer/check-in/", {
       lecture_id: lectureId,
-      latitude,
-      longitude
+      latitude: Number(latitude.toFixed(6)),
+      longitude: Number(longitude.toFixed(6)),
+      geofence_radius_m: geofenceRadiusM,
     });
     return response.data;
   },
-  lecturerStartAttendance: async (lectureId: number) => {
+  lecturerStartAttendance: async (lectureId: number, durationMinutes = 10) => {
     const response = await httpClient.post("/lecturer/start-attendance/", {
-      lecture_id: lectureId
+      lecture_id: lectureId,
+      duration_minutes: durationMinutes,
     });
     return response.data;
   },
@@ -256,12 +263,65 @@ export const attendanceApi = {
     });
     return response.data;
   },
-  checkInByCode: async (code: string, latitude: number, longitude: number, deviceId: string) => {
+  verifyGeofence: async (
+    lectureId: number,
+    latitude: number,
+    longitude: number,
+    radiusMeters = 10
+  ): Promise<{
+    in_geofence: boolean;
+    distance_meters?: number;
+    allowed_radius_meters?: number;
+    detail?: string;
+  }> => {
+    const response = await httpClient.post("/attendance/verify-geofence/", {
+      lecture_id: lectureId,
+      latitude: Number(latitude.toFixed(6)),
+      longitude: Number(longitude.toFixed(6)),
+      radius_meters: radiusMeters,
+    });
+    return response.data;
+  },
+  verifyCode: async (
+    code: string,
+    latitude: number,
+    longitude: number,
+    deviceId: string,
+    lectureId?: number,
+    scheduleId?: number
+  ): Promise<{
+    verified?: boolean;
+    lecture_id?: number;
+    schedule_id?: number;
+    verification_token?: string;
+    detail?: string;
+    message?: string;
+  }> => {
+    const response = await httpClient.post("/attendance/verify-code/", {
+      code,
+      latitude: Number(latitude.toFixed(6)),
+      longitude: Number(longitude.toFixed(6)),
+      device_id: deviceId,
+      ...(lectureId ? { lecture_id: lectureId } : {}),
+      ...(scheduleId ? { schedule_id: scheduleId } : {}),
+    });
+    return response.data;
+  },
+  checkInByCode: async (
+    code: string,
+    latitude: number,
+    longitude: number,
+    deviceId: string,
+    lectureId?: number,
+    scheduleId?: number
+  ) => {
     const response = await httpClient.post("/attendance/lecture-checkin/", {
       code,
-      latitude,
-      longitude,
-      device_id: deviceId
+      latitude: Number(latitude.toFixed(6)),
+      longitude: Number(longitude.toFixed(6)),
+      device_id: deviceId,
+      ...(lectureId ? { lecture_id: lectureId } : {}),
+      ...(scheduleId ? { schedule_id: scheduleId } : {}),
     });
     return response.data;
   },

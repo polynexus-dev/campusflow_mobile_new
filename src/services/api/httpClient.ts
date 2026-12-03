@@ -118,6 +118,7 @@ httpClient.interceptors.request.use(
     const collegeSchema = useAuthStore.getState().collegeSchema;
     if (collegeSchema) {
       config.headers['X-Tenant'] = collegeSchema;
+      config.headers['X-Tenant-Schema'] = collegeSchema;
     }
     // Auto-remove static Content-Type header for FormData so React Native/Axios generates boundary
     if (config.data instanceof FormData) {
@@ -152,7 +153,7 @@ const refreshAccessToken = (): Promise<string> => {
       .post(
         buildUrl("api/token/refresh/"),
         { refresh: refreshToken },
-        { headers: collegeSchema ? { "X-Tenant": collegeSchema } : {}, timeout: 15000 }
+        { headers: collegeSchema ? { "X-Tenant": collegeSchema, "X-Tenant-Schema": collegeSchema } : {}, timeout: 15000 }
       )
       .then(async (res) => {
         await setTokens(res.data.access, res.data.refresh);

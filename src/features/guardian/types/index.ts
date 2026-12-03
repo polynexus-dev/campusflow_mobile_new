@@ -1,0 +1,51 @@
+export interface ChildSummary {
+  id: number;
+  name: string;
+  student_id: string;
+  profile_picture: string | null;
+  attendance_status: "Present" | "Absent" | "Leave";
+  bus_tracking: { route_name: string; boarding_stop: string | null; is_live: boolean } | null;
+  fee_due_banner: { has_dues: boolean; amount_due: number; due_date: string | null; message: string };
+  unread_announcements_count: number;
+}
+
+export interface ChildAttendance {
+  percentage: number | null;
+  present_days: number;
+  total_days_evaluated: number;
+  calendar: { date: string; day_name: string; status: "Present" | "Absent" | "Leave" | "Holiday" }[];
+}
+
+export interface ChildFeeInvoice {
+  id: number;
+  invoice_number: string;
+  due_date: string;
+  total_amount: number;
+  discount_amount: number;
+  paid_amount: number;
+  remaining_balance: number;
+  status: string;
+  payments: { receipt_number: string; amount_paid: number; payment_method: string; payment_date: string }[];
+}
+
+export interface ChildExams {
+  exam_schedule: { id: number; subject_name: string; subject_code: string; exam_type: string; date: string; time: string; classroom: string }[];
+  report_cards: {
+    term_name: string;
+    total_obtained: number;
+    total_max: number;
+    percentage: number;
+    subjects: { subject_name: string; subject_code: string; marks_obtained: number; total_marks: number; grade: string; is_pass: boolean }[];
+  }[];
+}
+
+export interface ChildAssignment {
+  id: number;
+  title: string;
+  subject: string;
+  due_date: string;
+  teacher_name: string;
+  submission_status: "Pending" | "Submitted" | "Graded";
+  graded_marks: string | number | null;
+  feedback: string | null;
+}

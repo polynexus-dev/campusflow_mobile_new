@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, Platform, Modal, TextInput, LayoutAnimation, UIManager, Animated, PanResponder } from "react-native";
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Alert, Platform, TextInput, LayoutAnimation, UIManager, Animated, PanResponder } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -7,12 +7,14 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import { cssInterop } from "nativewind";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { busApi, LiveBusData } from "../services/busApi";
+import { busApi } from "../services/busApi";
+import type { LiveBusData } from "../types";
 import { BlurView } from "expo-blur";
 import { COLORS } from "@/shared/theme/colors";
 import { useAuthStore } from "@store/authStore";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { buildUrl } from "@services/api/buildUrl";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 // Register custom ScreenWrapper component for NativeWind support if needed
 cssInterop(ScreenWrapper, { className: "style" });
@@ -419,7 +421,7 @@ export const StudentBusScreen: React.FC = () => {
       width: 28px;
       height: 28px;
       border-radius: 50%;
-      background: #4a154b;
+      background: #5300B7;
       border: 2px solid #ffffff;
       display: flex;
       align-items: center;
@@ -437,7 +439,7 @@ export const StudentBusScreen: React.FC = () => {
       height: 10px;
       border-radius: 50%;
       background: #ffffff;
-      border: 2.5px solid #7c3085;
+      border: 2.5px solid #7E22CE;
       box-shadow: 0 2px 4px rgba(0,0,0,0.15);
     }
     .passed-stop-marker {
@@ -453,7 +455,7 @@ export const StudentBusScreen: React.FC = () => {
       height: 18px;
       border-radius: 50%;
       background: #ffffff;
-      border: 4px solid #4a154b;
+      border: 4px solid #5300B7;
       box-shadow: 0 2px 6px rgba(0,0,0,0.25);
       display: flex;
       align-items: center;
@@ -464,7 +466,7 @@ export const StudentBusScreen: React.FC = () => {
       width: 5px;
       height: 5px;
       border-radius: 50%;
-      background: #4a154b;
+      background: #5300B7;
     }
     .boarding-stop-label {
       position: absolute;
@@ -561,7 +563,7 @@ export const StudentBusScreen: React.FC = () => {
       });
 
       if (routePoints.length > 1) {
-        routeLine = L.polyline(routePoints, { color: '#7c3085', weight: 4 }).addTo(map);
+        routeLine = L.polyline(routePoints, { color: '#7E22CE', weight: 4 }).addTo(map);
         map.fitBounds(routeLine.getBounds(), { padding: [60, 60] });
       }
     };
@@ -688,7 +690,7 @@ export const StudentBusScreen: React.FC = () => {
           onPress={() => setIsDropdownOpen(true)}
         >
           <View className="flex-row items-center flex-1 pr-2">
-            <Ionicons name="bus-outline" size={18} color="#4a154b" className="mr-2" />
+            <Ionicons name="bus-outline" size={18} color="#5300B7" className="mr-2" />
             <Text numberOfLines={1} className="font-bold text-textMain text-sm">
               {selectedRouteName}
             </Text>
@@ -703,7 +705,7 @@ export const StudentBusScreen: React.FC = () => {
             bottom: activeBus ? 396 + insets.bottom : 16 + insets.bottom,
             right: 16,
             transform: activeBus ? [{ translateY: translateY }] : [],
-            shadowColor: "#4a154b",
+            shadowColor: "#5300B7",
             shadowOffset: { width: 0, height: 4 },
             shadowOpacity: 0.25,
             shadowRadius: 10,
@@ -734,7 +736,7 @@ export const StudentBusScreen: React.FC = () => {
             }}
             onPress={() => setShowNoBusModal(true)}
           >
-            <Ionicons name="information-circle-outline" size={18} color="#4a154b" className="mr-2" />
+            <Ionicons name="information-circle-outline" size={18} color="#5300B7" className="mr-2" />
             <Text className="text-primary font-bold text-sm">Route Stops</Text>
           </TouchableOpacity>
         )}
@@ -860,135 +862,100 @@ export const StudentBusScreen: React.FC = () => {
         ) : null}
       </View>
 
-      {/* Custom Dropdown Modal */}
-      {isDropdownOpen && (
-        <Modal visible={isDropdownOpen} transparent animationType="fade">
-          <TouchableOpacity
-            className="flex-1 bg-black/40 justify-center items-center px-6"
-            activeOpacity={1}
-            onPress={() => setIsDropdownOpen(false)}
-          >
-            <View className="bg-white rounded-3xl w-full max-h-[60%] p-6 shadow-xl">
-              <Text className="text-lg font-bold text-textMain mb-4">Select Route</Text>
-              <ScrollView>
-                {buses.map((bus, index) => {
-                  const isSelected = bus.route?.id === selectedRouteId;
-                  const isSubbed = subscription?.route === bus.route?.id;
-                  return (
-                    <TouchableOpacity
-                      key={index}
-                      className={`flex-row justify-between items-center py-4 border-b border-[#F1F5F9] ${
-                        isSelected ? "bg-purple-50 px-3 rounded-xl" : ""
-                      }`}
-                      onPress={() => {
-                        setSelectedRouteId(bus.route?.id || null);
-                        setIsDropdownOpen(false);
-                      }}
-                    >
-                      <View>
-                        <Text className={`text-base font-semibold ${isSelected ? "text-primary" : "text-textMain"}`}>
-                          {bus.route?.name || "Route"}
-                        </Text>
-                        <Text className="text-xs text-textSecondary mt-0.5">Driver: {bus.driver_name}</Text>
-                      </View>
-                      {isSubbed && (
-                        <View className="bg-primary/10 px-2.5 py-0.5 rounded-full">
-                          <Text className="text-[10px] font-bold text-primary">Subscribed</Text>
+      {/* Route Selector BottomSheet */}
+      <BottomSheet
+        visible={isDropdownOpen}
+        onClose={() => setIsDropdownOpen(false)}
+        title="Select Route"
+        maxHeight="70%"
+      >
+        <ScrollView style={{ maxHeight: 380 }} showsVerticalScrollIndicator={false}>
+          {buses.map((bus, index) => {
+            const isSelected = bus.route?.id === selectedRouteId;
+            const isSubbed = subscription?.route === bus.route?.id;
+            return (
+              <TouchableOpacity
+                key={index}
+                className={`flex-row justify-between items-center py-3.5 border-b border-[#F1F5F9] ${
+                  isSelected ? "bg-purple-50 px-3 rounded-xl" : ""
+                }`}
+                onPress={() => {
+                  setSelectedRouteId(bus.route?.id || null);
+                  setIsDropdownOpen(false);
+                }}
+              >
+                <View>
+                  <Text className={`text-base font-semibold ${isSelected ? "text-primary font-bold" : "text-textMain"}`}>
+                    {bus.route?.name || "Route"}
+                  </Text>
+                  <Text className="text-xs text-textSecondary mt-0.5">Driver: {bus.driver_name}</Text>
+                </View>
+                {isSubbed && (
+                  <View className="bg-primary/10 px-2.5 py-0.5 rounded-full">
+                    <Text className="text-[10px] font-bold text-primary">Subscribed</Text>
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          })}
+          {buses.length === 0 && (
+            <Text className="text-sm text-textSecondary text-center py-6">No active routes running</Text>
+          )}
+        </ScrollView>
+      </BottomSheet>
+
+      {/* No Live Bus Warning BottomSheet */}
+      <BottomSheet
+        visible={showNoBusModal}
+        onClose={() => setShowNoBusModal(false)}
+        title="Route Offline"
+        subtitle="Showing scheduled stops timeline"
+        maxHeight="75%"
+      >
+        <View className="flex-row items-center bg-gray-100 self-start px-3 py-1 rounded-full mb-3">
+          <View className="w-2 h-2 rounded-full bg-gray-400 mr-2" />
+          <Text className="text-xs font-bold text-gray-500">Offline</Text>
+        </View>
+
+        <Text className="text-sm text-textSecondary leading-5 mb-4">
+          There is no live GPS tracking data for this route at the moment. Please select another route or check back later.
+        </Text>
+
+        {/* Scrollable stops timeline fallback */}
+        {stops.length > 0 ? (
+          <View className="max-h-[220px] mb-5 relative pl-6">
+            <View className="absolute left-[7px] top-3 bottom-3 w-0.5 bg-[#F1F5F9]" />
+            <ScrollView showsVerticalScrollIndicator={false}>
+              {stops.map((stop, sIdx) => {
+                const isBoardingStop = subscription?.boarding_stop === stop.name;
+                return (
+                  <View key={sIdx} className="flex-row items-center py-2 relative">
+                    <View className="absolute left-[-23px] w-3.5 h-3.5 rounded-full border-2 border-gray-300 bg-white z-10" />
+                    <View className="flex-1 flex-row items-center pr-2">
+                      <Text className="text-[15px] text-textSecondary font-semibold">{stop.name}</Text>
+                      {isBoardingStop && (
+                        <View className="bg-primary/10 px-2 py-0.5 rounded-md ml-2">
+                          <Text className="text-[10px] font-bold text-primary">Your stop</Text>
                         </View>
                       )}
-                    </TouchableOpacity>
-                  );
-                })}
-                {buses.length === 0 && (
-                  <Text className="text-sm text-textSecondary text-center py-4">No active routes running</Text>
-                )}
-              </ScrollView>
-            </View>
-          </TouchableOpacity>
-        </Modal>
-      )}
+                    </View>
+                  </View>
+                );
+              })}
+            </ScrollView>
+          </View>
+        ) : (
+          <Text className="text-sm text-textSecondary mb-5">No stops defined for this route.</Text>
+        )}
 
-      {/* No Live Bus Warning Bottom-Sheet-Style Modal */}
-      {showNoBusModal && (
-        <Modal 
-          visible={showNoBusModal} 
-          transparent={true} 
-          animationType="slide"
-          onRequestClose={() => setShowNoBusModal(false)}
+        <TouchableOpacity
+          className="bg-primary w-full h-12 rounded-2xl justify-center items-center mt-2"
+          onPress={() => setShowNoBusModal(false)}
+          activeOpacity={0.8}
         >
-          <TouchableOpacity 
-            className="flex-1 bg-black/40 justify-end"
-            activeOpacity={1}
-            onPress={() => setShowNoBusModal(false)}
-          >
-            {/* The Sheet Card at the bottom */}
-            <TouchableOpacity 
-              activeOpacity={1} 
-              className="bg-white rounded-t-[28px] p-6 shadow-2xl elevation-10"
-              style={{ paddingBottom: insets.bottom + 20, maxHeight: "75%" }}
-            >
-              {/* Drag Handle Indicator */}
-              <View className="w-12 h-1 bg-gray-200 rounded-full mx-auto mb-5" />
-
-              {/* Header inside the bottom sheet modal */}
-              <View className="flex-row justify-between items-start mb-4">
-                <View className="flex-1 pr-4">
-                  <Text className="text-2xl font-extrabold text-textMain tracking-tight">
-                    Route Offline
-                  </Text>
-                  <Text className="text-sm text-textSecondary mt-1">
-                    Showing scheduled stops timeline
-                  </Text>
-                </View>
-                <View className="flex-row items-center bg-gray-100 px-3 py-1.5 rounded-full">
-                  <View className="w-2 h-2 rounded-full bg-gray-400 mr-2" />
-                  <Text className="text-xs font-bold text-gray-500">Offline</Text>
-                </View>
-              </View>
-
-              <Text className="text-sm text-textSecondary leading-5 mb-5">
-                There is no live GPS tracking data for this route at the moment. Please select another route or check back later.
-              </Text>
-
-              {/* Scrollable stops timeline fallback */}
-              {stops.length > 0 ? (
-                <View className="max-h-[220px] mb-6 relative pl-6">
-                  <View className="absolute left-[7px] top-3 bottom-3 w-0.5 bg-[#F1F5F9]" />
-                  <ScrollView showsVerticalScrollIndicator={false}>
-                    {stops.map((stop, sIdx) => {
-                      const isBoardingStop = subscription?.boarding_stop === stop.name;
-                      return (
-                        <View key={sIdx} className="flex-row items-center py-2 relative">
-                          <View className="absolute left-[-23px] w-3.5 h-3.5 rounded-full border-2 border-gray-300 bg-white z-10" />
-                          <View className="flex-1 flex-row items-center pr-2">
-                            <Text className="text-[15px] text-textSecondary font-semibold">{stop.name}</Text>
-                            {isBoardingStop && (
-                              <View className="bg-primary/10 px-2 py-0.5 rounded-md ml-2">
-                                <Text className="text-[10px] font-bold text-primary">Your stop</Text>
-                              </View>
-                            )}
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              ) : (
-                <Text className="text-sm text-textSecondary mb-6">No stops defined for this route.</Text>
-              )}
-
-              {/* Dismiss Button */}
-              <TouchableOpacity
-                className="bg-primary w-full h-12 rounded-2xl justify-center items-center"
-                onPress={() => setShowNoBusModal(false)}
-                activeOpacity={0.8}
-              >
-                <Text className="text-white font-bold text-sm">Okay, I understand</Text>
-              </TouchableOpacity>
-            </TouchableOpacity>
-          </TouchableOpacity>
-        </Modal>
-      )}
+          <Text className="text-white font-bold text-sm">Okay, I understand</Text>
+        </TouchableOpacity>
+      </BottomSheet>
     </ScreenWrapper>
   );
 };

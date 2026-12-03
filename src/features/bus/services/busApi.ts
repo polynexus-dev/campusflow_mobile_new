@@ -1,80 +1,58 @@
 import httpClient from "@services/api/httpClient";
-
-export interface BusStop {
-  name: string;
-  lat: number;
-  lng: number;
-  expected: number;
-  boarded: number;
-  absent: number;
-}
-
-export interface BusPassenger {
-  user_id: number;
-  name: string;
-  role: string;
-  boarding_stop: string;
-  boarded_today: boolean;
-  balance_fee: number | null;
-  fee_status: "pending" | "paid" | "payroll_deduction";
-}
-
-export interface DriverDashboardData {
-  route_id: number;
-  route_name: string;
-  qr_token: string;
-  expected_total: number;
-  boarded_total: number;
-  absent_total: number;
-  stops: BusStop[];
-  passengers: BusPassenger[];
-  total_pending_bus_dues: number;
-}
-
-export interface TripStats {
-  trips_this_week: number;
-  distance_this_week_km: number;
-  trips_this_month: number;
-  distance_this_month_km: number;
-}
-
-export interface LiveBusData {
-  driver_id: string;
-  driver_name: string;
-  lat: number;
-  lng: number;
-  distance_km: number;
-  route: {
-    id: number;
-    name: string;
-    stops: { name: string; lat: number; lng: number }[];
-  } | null;
-  last_seen: string;
-  // False for the placeholder the backend returns (parked at the first stop)
-  // when no driver is broadcasting. Only a live bus should get an ETA.
-  is_live?: boolean;
-}
+import type {
+  DriverDashboardData,
+  EndTripResponse,
+  LiveBusData,
+  ScanStudentPayload,
+  ScanStudentResponse,
+  StartTripResponse,
+  TripStats,
+  TripSummaryData,
+} from "../types";
 
 export const busApi = {
-  // Conductor endpoints
+  // Driver / Conductor endpoints
   getDriverDashboard: async (): Promise<DriverDashboardData> => {
     const res = await httpClient.get("api/bus/driver/dashboard/");
     return res.data;
   },
 
-  startTrip: async (): Promise<{ trip_id: number; started_at: string }> => {
+  startTrip: async (): Promise<StartTripResponse> => {
     const res = await httpClient.post("api/bus/driver/trip/start/");
     return res.data;
   },
 
-  endTrip: async (): Promise<{ trip_id: number; ended_at: string; distance_km: number }> => {
+  endTrip: async (): Promise<EndTripResponse> => {
     const res = await httpClient.post("api/bus/driver/trip/end/");
+    return res.data;
+  },
+
+  getTripSummary: async (tripId: number): Promise<TripSummaryData> => {
+    const res = await httpClient.get(`api/bus/driver/trip/${tripId}/summary/`);
     return res.data;
   },
 
   getTripStats: async (): Promise<TripStats> => {
     const res = await httpClient.get("api/bus/driver/trip-stats/");
     return res.data;
+  },
+
+  scanStudent: async (payload: ScanStudentPayload): Promise<ScanStudentResponse> => {
+    const res = await httpClient.post("api/bus/conductor/scan-student/", payload);
+    return res.data;
+  },
+
+  getRouteQrDataUri: async (routeId: number): Promise<string> => {
+    const res = await httpClient.get(`api/bus/routes/${routeId}/qr/`, {
+      responseType: "arraybuffer",
+    });
+    const bytes = new Uint8Array(res.data);
+    let binary = "";
+    for (let i = 0; i < bytes.byteLength; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    const base64 = globalThis.btoa ? globalThis.btoa(binary) : "";
+    return `data:image/png;base64,${base64}`;
   },
 
   // Student endpoints

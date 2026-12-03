@@ -27,7 +27,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
           </View>
           <TouchableOpacity
             style={styles.profileAvatar}
-            onPress={() => router.push(ROUTES.APP.PROFILE)}
+            onPress={() => router.push(ROUTES.FACULTY.PROFILE)}
             activeOpacity={0.7}
           >
             <Text style={styles.profileAvatarText}>{userName[0]?.toUpperCase() || "S"}</Text>
@@ -38,7 +38,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.LEAVE)}
+          onPress={() => router.push(ROUTES.FACULTY.LEAVE)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -53,7 +53,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.PAYSLIPS)}
+          onPress={() => router.push(ROUTES.FACULTY.PAYSLIPS)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -68,7 +68,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.NOTIFICATIONS)}
+          onPress={() => router.push(ROUTES.FACULTY.NOTIFICATIONS)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -83,7 +83,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.ANNOUNCEMENTS)}
+          onPress={() => router.push(ROUTES.FACULTY.ANNOUNCEMENTS)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -98,7 +98,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.BUS_TRACKING)}
+          onPress={() => router.push(ROUTES.FACULTY.BUS_TRACKING)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -113,7 +113,7 @@ export const SupportStaffDashboardScreen: React.FC = () => {
 
         <TouchableOpacity
           style={styles.cardLink}
-          onPress={() => router.push(ROUTES.APP.LIBRARY)}
+          onPress={() => router.push(ROUTES.FACULTY.LIBRARY)}
           activeOpacity={0.7}
         >
           <View style={styles.cardContent}>
@@ -121,6 +121,21 @@ export const SupportStaffDashboardScreen: React.FC = () => {
             <View style={{ flex: 1 }}>
               <Text style={styles.cardTitle}>Library</Text>
               <Text style={styles.cardSubtitle}>Browse and manage your book issues</Text>
+            </View>
+          </View>
+          <Text style={styles.cardArrow}>❯</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={styles.cardLink}
+          onPress={() => router.push(ROUTES.FACULTY.CLEARANCE)}
+          activeOpacity={0.7}
+        >
+          <View style={styles.cardContent}>
+            <Text style={styles.cardEmoji}>✅</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cardTitle}>Clearance Approvals</Text>
+              <Text style={styles.cardSubtitle}>Approve or reject student No-Dues desk requests</Text>
             </View>
           </View>
           <Text style={styles.cardArrow}>❯</Text>

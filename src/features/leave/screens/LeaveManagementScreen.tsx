@@ -9,14 +9,15 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { COLORS } from "@/shared/theme/colors";
 import { leaveApi } from "../api/leaveApi";
 import { useAuthStore } from "@store/authStore";
 import { ROUTES } from "@/constants/route";
+import { isFacultyOrStaffRole } from "@/utils/roleAccess";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 export const LeaveManagementScreen: React.FC = () => {
   const router = useRouter();
@@ -183,7 +184,17 @@ export const LeaveManagementScreen: React.FC = () => {
       title="Leave Hub"
       showHeader={true}
       showBack={true}
-      onBack={() => router.replace(ROUTES.APP.DASHBOARD)}
+      onBack={() => {
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.replace(
+            isFacultyOrStaffRole(user?.role)
+              ? ROUTES.FACULTY.DASHBOARD
+              : ROUTES.APP.DASHBOARD
+          );
+        }
+      }}
       style={styles.container}
     >
       <Text style={styles.subtitle}>Manage leave balances and requests</Text>
@@ -380,34 +391,39 @@ export const LeaveManagementScreen: React.FC = () => {
         </ScrollView>
       )}
 
-      {/* Leave Type Modal */}
-      <Modal visible={typeModalVisible} animationType="slide" transparent={true}>
-        <View style={styles.modalBg}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Select Leave Type</Text>
-              <TouchableOpacity onPress={() => setTypeModalVisible(false)} style={styles.closeBtn}>
-                <Text style={styles.closeBtnText}>Close</Text>
-              </TouchableOpacity>
-            </View>
-            <FlatList
-              data={leaveTypes}
-              keyExtractor={(item) => item.id.toString()}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={styles.modalItem}
-                  onPress={() => {
-                    setSelectedTypeId(item.id);
-                    setTypeModalVisible(false);
-                  }}
-                >
-                  <Text style={styles.modalItemText}>{item.name}</Text>
-                </TouchableOpacity>
-              )}
-            />
-          </View>
-        </View>
-      </Modal>
+      {/* Leave Type BottomSheet */}
+      <BottomSheet
+        visible={typeModalVisible}
+        onClose={() => setTypeModalVisible(false)}
+        title="Select Leave Type"
+        maxHeight="70%"
+      >
+        <FlatList
+          data={leaveTypes}
+          keyExtractor={(item) => item.id.toString()}
+          renderItem={({ item }) => (
+            <TouchableOpacity
+              style={[
+                styles.modalItem,
+                selectedTypeId === item.id && { backgroundColor: "rgba(74, 21, 75, 0.08)", borderRadius: 10, paddingHorizontal: 12 },
+              ]}
+              onPress={() => {
+                setSelectedTypeId(item.id);
+                setTypeModalVisible(false);
+              }}
+            >
+              <Text
+                style={[
+                  styles.modalItemText,
+                  selectedTypeId === item.id && { color: COLORS.primary, fontWeight: "800" },
+                ]}
+              >
+                {item.name}
+              </Text>
+            </TouchableOpacity>
+          )}
+        />
+      </BottomSheet>
     </ScreenWrapper>
   );
 };

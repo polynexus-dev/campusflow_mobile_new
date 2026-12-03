@@ -1,11 +1,12 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import Constants from "expo-constants";
 import * as Linking from "expo-linking";
-import { AppState, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { COLORS } from "@/shared/theme/colors";
 import { buildUrl } from "@/services/api/buildUrl";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 /**
  * "Update available" / "Update required" states, driven by the backend's
@@ -42,26 +43,46 @@ export const UpdatePrompt = () => {
   const insets = useSafeAreaInsets();
   const [info, setInfo] = useState<VersionInfo | null>(null);
   const [dismissedFor, setDismissedFor] = useState<string | null>(null);
-  const [lastCheck, setLastCheck] = useState(0);
+  const lastCheckRef = useRef(0);
+  const isCheckingRef = useRef(false);
+  const infoRef = useRef<VersionInfo | null>(null);
 
-  const check = useCallback(async () => {
-    if (Date.now() - lastCheck < CHECK_EVERY_MS && info) return;
-    setLastCheck(Date.now());
+  useEffect(() => {
+    infoRef.current = info;
+  }, [info]);
+
+  const check = useCallback(async (force = false) => {
+    if (isCheckingRef.current) return;
+    const now = Date.now();
+    const minInterval = infoRef.current ? CHECK_EVERY_MS : 60 * 1000;
+    if (!force && now - lastCheckRef.current < minInterval) {
+      return;
+    }
+
+    lastCheckRef.current = now;
+    isCheckingRef.current = true;
+
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 8000);
     try {
       const res = await fetch(buildUrl("api/app-version/"), { signal: ctrl.signal });
-      if (res.ok) setInfo(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setInfo(data);
+      }
     } catch {
       /* offline or old backend — try again later */
     } finally {
       clearTimeout(t);
+      isCheckingRef.current = false;
     }
-  }, [info, lastCheck]);
+  }, []);
 
   useEffect(() => {
     check();
-    const sub = AppState.addEventListener("change", (s) => s === "active" && check());
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "active") check();
+    });
     return () => sub.remove();
   }, [check]);
 
@@ -74,12 +95,18 @@ export const UpdatePrompt = () => {
 
   if (required) {
     return (
-      <Modal visible animationType="fade" onRequestClose={() => {}}>
-        <View style={[styles.full, { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 }]}>
+      <BottomSheet
+        visible={true}
+        onClose={() => {}}
+        dismissable={false}
+        showCloseButton={false}
+        title="Update required"
+        maxHeight="70%"
+      >
+        <View style={{ alignItems: "center", paddingVertical: 12 }}>
           <View style={styles.iconWrap}>
             <Ionicons name="cloud-download-outline" size={36} color={COLORS.secondary} />
           </View>
-          <Text style={styles.title}>Update required</Text>
           <Text style={styles.body}>
             {info.message ||
               `This version of CampusNexus (${currentVersion}) is no longer supported. Please update to version ${info.latest_version} to keep using the app.`}
@@ -92,7 +119,7 @@ export const UpdatePrompt = () => {
             <Text style={[styles.body, { marginTop: 20 }]}>Update the app from your app store.</Text>
           )}
         </View>
-      </Modal>
+      </BottomSheet>
     );
   }
 

@@ -1,9 +1,8 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, ScrollView, RefreshControl } from "react-native";
 import { useLocalSearchParams } from "expo-router";
-import {
-  parentApi, ChildAttendance, ChildFeeInvoice, ChildExams, ChildAssignment,
-} from "../api/parentApi";
+import { parentApi } from "../api/parentApi";
+import type { ChildAttendance, ChildFeeInvoice, ChildExams, ChildAssignment } from "../types";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, BadgeTone, errorMessage } from "@/shared/ui/listStyles";

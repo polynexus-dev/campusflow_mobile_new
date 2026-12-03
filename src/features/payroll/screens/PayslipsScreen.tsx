@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl } from "react-native";
-import { payrollApi, Payslip } from "../api/payrollApi";
+import { payrollApi } from "../api/payrollApi";
+import type { Payslip } from "../types";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, errorMessage } from "@/shared/ui/listStyles";

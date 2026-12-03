@@ -1,35 +1,17 @@
+import "@/utils/suppressWarnings";
 import "../global.css";
 import React, { useEffect } from "react";
 import { Stack, useRouter, useSegments } from "expo-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useAuthStore } from "@store/authStore";
-import { ActivityIndicator, View, StyleSheet, LogBox } from "react-native";
+import { ActivityIndicator, View, StyleSheet } from "react-native";
 import { COLORS } from "@/shared/theme/colors";
 import { StatusBar } from "expo-status-bar";
 import { hasBusConductorAccess } from "@/utils/busAccess";
+import { isFacultyOrStaffRole } from "@/utils/roleAccess";
 import { GlobalStatus } from "@/shared/ui/states/GlobalStatus";
 import { ToastHost } from "@/shared/ui/states/Toast";
 import { UpdatePrompt } from "@/shared/ui/states/UpdatePrompt";
-
-// Suppress third-party deprecation warnings
-if (__DEV__) {
-  const ignoreWarns = [
-    "SafeAreaView has been deprecated",
-    "setLayoutAnimationEnabledExperimental is currently a no-op",
-  ];
-  LogBox.ignoreLogs(ignoreWarns);
-
-  const originalWarn = console.warn;
-  console.warn = (...args: any[]) => {
-    if (
-      typeof args[0] === "string" &&
-      ignoreWarns.some((w) => args[0].includes(w))
-    ) {
-      return;
-    }
-    originalWarn(...args);
-  };
-}
 
 
 const queryClient = new QueryClient();
@@ -47,7 +29,11 @@ function RootLayoutNav() {
   useEffect(() => {
     if (isLoading) return;
 
-    const inAppGroup = segments[0] === "(student)" || segments[0] === "(driver)" || segments[0] === "(guardian)";
+    const inAppGroup =
+      segments[0] === "(student)" ||
+      segments[0] === "(faculty)" ||
+      segments[0] === "(driver)" ||
+      segments[0] === "(guardian)";
     const inConsentGroup = segments[0] === "(consent)";
 
     if (!isAuthenticated) {
@@ -73,6 +59,10 @@ function RootLayoutNav() {
           if (segments[0] !== "(driver)" && segments[0] !== "(consent)") {
             router.replace("/(driver)/(tabs)/dashboard");
           }
+        } else if (isFacultyOrStaffRole(user?.role)) {
+          if (segments[0] !== "(faculty)" && segments[0] !== "(consent)") {
+            router.replace("/(faculty)/(tabs)/dashboard");
+          }
         } else {
           if (segments[0] !== "(student)" && segments[0] !== "(consent)") {
             router.replace("/(student)/(tabs)/dashboard");
@@ -94,6 +84,7 @@ function RootLayoutNav() {
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: COLORS.background } }}>
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(student)" />
+      <Stack.Screen name="(faculty)" />
       <Stack.Screen name="(driver)" />
       <Stack.Screen name="(guardian)" />
       <Stack.Screen name="(consent)" />

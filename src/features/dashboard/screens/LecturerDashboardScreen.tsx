@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -6,142 +6,124 @@ import {
   TouchableOpacity,
   Alert,
   ActivityIndicator,
-  Modal,
   FlatList,
   RefreshControl,
   Platform,
   StatusBar,
-  Animated,
+  StyleSheet,
+  Linking,
+  Image,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { LinearGradient } from "expo-linear-gradient";
-import { Feather } from "@expo/vector-icons";
-import * as Location from "expo-location";
+import { MaterialIcons } from "@expo/vector-icons";
 import { useAuthStore } from "@store/authStore";
-import { hasBusConductorAccess } from "@/utils/busAccess";
 import { ROUTES } from "@/constants/route";
 import { attendanceApi } from "@/features/attendance/api/attendanceApi";
+import { facultyApi } from "@/features/faculty/api/facultyApi";
+import {
+  DEFAULT_CLASSROOM_GEOFENCE_METERS,
+  useClassroomGeofence,
+} from "@/features/geofence";
 import { isAuthOrPermissionError } from "@/errors/errorHandler";
-import { ParticularItemRow } from "../components/ParticularItemRow";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
+import { FacultyDrawer } from "@/features/faculty/components/FacultyDrawer";
+import {
+  getDashboardLectures,
+  formatStartsIn,
+} from "../utils/lectureTime";
 
-type Lecture = {
+export interface Lecture {
   id: number;
   name: string;
   subject: string;
   classroom_name?: string;
+  section?: string;
   start_time: string;
   end_time: string;
   code?: string;
-};
+  status?: "pending" | "marked" | "active";
+  is_substitute?: boolean;
+  meeting_url?: string | null;
+  meeting_provider?: string | null;
+  attendance_marked_count?: number;
+  total_students?: number;
+}
 
-type SessionStatus = {
-  is_checked_in: boolean;
-  session_active: boolean;
-  seconds_remaining: number;
-  marked_students_count: number;
-  marked_students: Array<{
-    student_id: string;
-    username: string;
-    full_name: string;
-    timestamp: string;
-  }>;
-  pending_requests_count: number;
-  code?: string;
-};
+export interface SyllabusCoverageItem {
+  course_id: number;
+  course_code: string;
+  course_name: string;
+  semester?: string;
+  total_topics: number;
+  completed_topics: number;
+  coverage_percentage: number;
+  pace_status: "Ahead" | "On Track" | "Behind";
+}
 
-type ManualRequest = {
-  id: number;
-  student_id: string;
-  username: string;
-  full_name: string;
-  reason: string;
-  requested_at: string;
-};
+export interface PendingCategory {
+  id: string;
+  title: string;
+  count: number;
+  unit: string;
+  icon: keyof typeof MaterialIcons.glyphMap;
+  color: string;
+  bgColor: string;
+  route: string;
+  onPress?: () => void;
+}
 
 export const LecturerDashboardScreen: React.FC = () => {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
-  const logout = useAuthStore((state) => state.logout);
   const insets = useSafeAreaInsets();
 
-  const [showStickyHeader, setShowStickyHeader] = useState(false);
-  const [lectures, setLectures] = useState<Lecture[]>([]);
-  const [loadingLectures, setLoadingLectures] = useState(true);
+  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Map of lectureId -> SessionStatus
-  const [sessionStatuses, setSessionStatuses] = useState<Record<number, SessionStatus>>({});
-  const [actionLoading, setActionLoading] = useState<Record<number, boolean>>({});
+  // Core Data States (Strictly Data-Driven)
+  const [lectures, setLectures] = useState<Lecture[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [syllabusList, setSyllabusList] = useState<SyllabusCoverageItem[]>([]);
+  const [deviceResetRequests, setDeviceResetRequests] = useState<any[]>([]);
 
-  // Modal states for manual requests review
-  const [requestsModalVisible, setRequestsModalVisible] = useState(false);
-  const [activeLecture, setActiveLecture] = useState<Lecture | null>(null);
-  const [manualRequests, setManualRequests] = useState<ManualRequest[]>([]);
-  const [loadingRequests, setLoadingRequests] = useState(false);
+  // Pending Actions Counts
+  const [attendanceDisputesCount, setAttendanceDisputesCount] = useState<number>(0);
+  const [ungradedAssignmentsCount, setUngradedAssignmentsCount] = useState<number>(0);
+  const [deviceResetsCount, setDeviceResetsCount] = useState<number>(0);
+  const [revaluationsCount, setRevaluationsCount] = useState<number>(0);
+  const [clearanceInboxCount, setClearanceInboxCount] = useState<number>(0);
+  const [substitutionRequestsCount, setSubstitutionRequestsCount] = useState<number>(0);
 
-  // Detail Modal to view checked in student list
-  const [studentsModalVisible, setStudentsModalVisible] = useState(false);
-
-  // Multi-select for manual requests
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [bulkActionLoading, setBulkActionLoading] = useState(false);
-
-  // HOD Biometric Reset states
-  const [deviceResets, setDeviceResets] = useState<any[]>([]);
-  const [loadingDeviceResets, setLoadingDeviceResets] = useState(false);
+  // UI Interactive States
+  const [showMoreActions, setShowMoreActions] = useState(false);
+  const [drawerVisible, setDrawerVisible] = useState(false);
   const [deviceResetsModalVisible, setDeviceResetsModalVisible] = useState(false);
+  const [heroCheckInCode, setHeroCheckInCode] = useState<string>("");
+  const [codeGenerating, setCodeGenerating] = useState(false);
+  const [gpsAnchoredLectureId, setGpsAnchoredLectureId] = useState<number | null>(null);
+  const [windowActiveLectureId, setWindowActiveLectureId] = useState<number | null>(null);
+  const [startingWindow, setStartingWindow] = useState(false);
+  const [actionLoading, setActionLoading] = useState<Record<number, boolean>>({});
+  const [avatarError, setAvatarError] = useState(false);
 
-  const slideAnim = useRef(new Animated.Value(-120)).current;
-  const opacityAnim = useRef(new Animated.Value(0)).current;
-
-  useEffect(() => {
-    Animated.parallel([
-      Animated.timing(slideAnim, {
-        toValue: showStickyHeader ? 0 : -120,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: showStickyHeader ? 1 : 0,
-        duration: 200,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [showStickyHeader]);
-
-  const handleScroll = (event: any) => {
-    const y = event.nativeEvent.contentOffset.y;
-    if (y > 60) {
-      setShowStickyHeader(true);
-    } else {
-      setShowStickyHeader(false);
-    }
-  };
-
-  const isHodOrAdmin =
-    user?.role === "Department Head" ||
-    user?.role === "Management" ||
-    user?.role === "Administrator" ||
-    user?.role === "SaaS Admin";
-
-  const parseDateSafe = (dateStr: string) => {
-    if (!dateStr) return new Date(NaN);
-    let normalized = dateStr;
-    if (dateStr.endsWith("+00:00")) {
-      normalized = dateStr.slice(0, -6) + "Z";
-    }
-    return new Date(normalized);
-  };
+  const {
+    location: facultyGpsLocation,
+    requestAndGetCurrentFix,
+  } = useClassroomGeofence(null, DEFAULT_CLASSROOM_GEOFENCE_METERS);
 
   const formatTimeStr = (timeStr: string) => {
+    if (!timeStr) return "";
+    if (timeStr.includes(":") && timeStr.length <= 5) return timeStr;
     try {
-      const date = parseDateSafe(timeStr);
-      const hours = date.getHours();
+      let normalized = timeStr;
+      if (timeStr.endsWith("+00:00")) normalized = timeStr.slice(0, -6) + "Z";
+      const date = new Date(normalized);
+      if (isNaN(date.getTime())) return timeStr;
+      const hours = date.getHours().toString().padStart(2, "0");
       const minutes = date.getMinutes().toString().padStart(2, "0");
-      const ampm = hours >= 12 ? "PM" : "AM";
-      const displayHours = hours % 12 || 12;
-      return `${displayHours.toString().padStart(2, "0")}:${minutes} ${ampm}`;
+      return `${hours}:${minutes}`;
     } catch {
       return timeStr;
     }
@@ -151,848 +133,1822 @@ export const LecturerDashboardScreen: React.FC = () => {
     const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const d = new Date();
-    return `${days[d.getDay()]} ${d.getDate()} ${months[d.getMonth()]}`;
+    return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}`;
   };
 
-  const getGreeting = () => {
-    const hour = new Date().getHours();
-    if (hour < 12) return "Good morning";
-    if (hour < 17) return "Good afternoon";
-    return "Good evening";
-  };
-
-  // ── Fetch today's lectures and status ─────────────────────────────────
-  const fetchLecturesData = useCallback(async () => {
+  // Master Data Fetcher
+  const fetchAllDashboardData = useCallback(async () => {
+    setLoadError(null);
     try {
-      const list = await attendanceApi.getLectures();
-      const rawLectures = Array.isArray(list) ? list : list.results || [];
-
-      const todayDate = new Date();
-      const todayLectures = rawLectures.filter((l: any) => {
-        if (!l.start_time) return false;
-        if (l.faculty_username && l.faculty_username !== user?.username) return false;
-        const start = parseDateSafe(l.start_time);
-        return (
-          start.getDate() === todayDate.getDate() &&
-          start.getMonth() === todayDate.getMonth() &&
-          start.getFullYear() === todayDate.getFullYear()
-        );
-      });
-
-      setLectures(todayLectures);
-
-      const statusPromises = todayLectures.map(async (lec: Lecture) => {
-        try {
-          const statusRes = await attendanceApi.getLecturerAttendanceStatus(lec.id);
-          return { id: lec.id, status: statusRes };
-        } catch {
-          return { id: lec.id, status: null };
+      // 1. Fetch Today's Schedule
+      let activeLectureId: number | undefined;
+      try {
+        const todaySchedule = await facultyApi.getTodaySchedule();
+        if (todaySchedule?.periods && Array.isArray(todaySchedule.periods) && todaySchedule.periods.length > 0) {
+          const mapped: Lecture[] = todaySchedule.periods.map((p) => ({
+            id: p.id,
+            name: p.name || p.subject || "Lecture",
+            subject: p.subject || p.name || "COURSE",
+            classroom_name: p.classroom_name || p.classroom || "Room 101",
+            section: "Sem 3 · Sec A",
+            start_time: p.start_time,
+            end_time: p.end_time,
+            code: p.code || "",
+            status: p.attendance_pending ? "pending" : "marked",
+            meeting_url: p.meeting_url,
+            meeting_provider: p.meeting_provider,
+            attendance_marked_count: p.attendance_marked_count,
+          }));
+          setLectures(mapped);
+          activeLectureId = mapped[0]?.id;
+          if (mapped[0]?.code) {
+            setHeroCheckInCode(mapped[0].code);
+          }
+          if (activeLectureId) {
+            try {
+              const liveStatus = await facultyApi.getLiveAttendanceStatus(activeLectureId);
+              if (liveStatus?.code) setHeroCheckInCode(liveStatus.code);
+              if (liveStatus?.is_checked_in) setGpsAnchoredLectureId(activeLectureId);
+              if (liveStatus?.session_active) setWindowActiveLectureId(activeLectureId);
+            } catch {}
+          }
+        } else {
+          setLectures([]);
         }
-      });
-
-      const resolvedStatuses = await Promise.all(statusPromises);
-      const nextStatuses: Record<number, SessionStatus> = {};
-      resolvedStatuses.forEach((item) => {
-        if (item.status) {
-          nextStatuses[item.id] = item.status;
-        }
-      });
-      setSessionStatuses(nextStatuses);
-
-      if (isHodOrAdmin) {
-        try {
-          const resets = await attendanceApi.getLecturerDeviceResetRequests();
-          setDeviceResets(resets || []);
-        } catch (err) {
-          if (!isAuthOrPermissionError(err)) console.error("Failed to load device resets:", err);
-        }
+      } catch {
+        setLectures([]);
       }
+
+      // 2. Fetch Notifications Unread Count
+      try {
+        const unread = await facultyApi.getUnreadNotificationsCount();
+        if (typeof unread === "number") setUnreadCount(unread);
+      } catch {}
+
+      // 3. Fetch Pending Actions in Parallel
+      try {
+        const [disputes, assignments, resets, revaluations, clearance, substitutes, resetsList] = await Promise.allSettled([
+          facultyApi.getPendingAttendanceRequests(activeLectureId),
+          facultyApi.getAssignments(),
+          facultyApi.getPendingDeviceResetsCount(),
+          facultyApi.getPendingRevaluationsCount(),
+          facultyApi.getClearanceInboxSummary(),
+          facultyApi.getSubstitutionRequests(),
+          facultyApi.getDeviceResets(),
+        ]);
+
+        if (disputes.status === "fulfilled" && Array.isArray(disputes.value)) {
+          setAttendanceDisputesCount(disputes.value.length);
+        }
+        if (assignments.status === "fulfilled" && Array.isArray(assignments.value)) {
+          const pendingSubmissions = assignments.value.reduce(
+            (acc: number, curr: any) => acc + (curr.pending_grading_count || curr.submissions_count || 0),
+            0
+          );
+          setUngradedAssignmentsCount(pendingSubmissions);
+        }
+        if (resets.status === "fulfilled" && typeof resets.value === "number") {
+          setDeviceResetsCount(resets.value);
+        }
+        if (revaluations.status === "fulfilled" && typeof revaluations.value === "number") {
+          setRevaluationsCount(revaluations.value);
+        }
+        if (clearance.status === "fulfilled" && typeof clearance.value?.pending_count === "number") {
+          setClearanceInboxCount(clearance.value.pending_count);
+        }
+        if (substitutes.status === "fulfilled" && Array.isArray(substitutes.value)) {
+          const pendingSubs = substitutes.value.filter((s: any) => s.status === "pending").length;
+          setSubstitutionRequestsCount(pendingSubs);
+        }
+        if (resetsList.status === "fulfilled" && Array.isArray(resetsList.value)) {
+          setDeviceResetRequests(resetsList.value);
+          if (resetsList.value.length > 0) {
+            setDeviceResetsCount(resetsList.value.length);
+          }
+        }
+      } catch {}
+
+      // 4. Fetch Syllabus Coverage Summary
+      try {
+        const syllabusData = await facultyApi.getSyllabusCoverageSummary();
+        if (Array.isArray(syllabusData) && syllabusData.length > 0) {
+          setSyllabusList(syllabusData);
+        }
+      } catch {}
     } catch (err) {
-      if (!isAuthOrPermissionError(err)) console.error("Failed to load lectures:", err);
+      if (!isAuthOrPermissionError(err)) {
+        setLoadError("Unable to refresh some dashboard data.");
+      }
     } finally {
-      setLoadingLectures(false);
+      setLoading(false);
       setRefreshing(false);
     }
-  }, [isHodOrAdmin, user?.username]);
-
-  useEffect(() => {
-    fetchLecturesData();
-  }, [fetchLecturesData]);
-
-  // ── Poll countdown timers for active sessions ─────────────────────────
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSessionStatuses((prev) => {
-        const next = { ...prev };
-        let updated = false;
-
-        Object.keys(next).forEach((key) => {
-          const id = Number(key);
-          const statusItem = next[id];
-          if (statusItem.session_active && statusItem.seconds_remaining > 0) {
-            next[id] = {
-              ...statusItem,
-              seconds_remaining: statusItem.seconds_remaining - 1,
-            };
-            if (next[id].seconds_remaining <= 0) {
-              next[id].session_active = false;
-            }
-            updated = true;
-          }
-        });
-
-        return updated ? next : prev;
-      });
-    }, 1000);
-
-    return () => clearInterval(timer);
   }, []);
 
-  // ── Auto-sync attendance statistics periodically for active sessions ──
   useEffect(() => {
-    const syncInterval = setInterval(async () => {
-      let activeIds: number[] = [];
-      setSessionStatuses((prev) => {
-        activeIds = Object.keys(prev)
-          .map(Number)
-          .filter((id) => prev[id]?.session_active);
-        return prev;
-      });
-
-      if (activeIds.length === 0) return;
-
-      for (const id of activeIds) {
-        try {
-          const nextStatus = await attendanceApi.getLecturerAttendanceStatus(id);
-          setSessionStatuses((prev) => {
-            if (!prev[id]) return prev;
-            return {
-              ...prev,
-              [id]: {
-                ...nextStatus,
-                seconds_remaining: prev[id].seconds_remaining,
-              },
-            };
-          });
-        } catch (err) {
-          console.error(`Failed to auto-sync status for lecture ${id}:`, err);
-        }
-      }
-    }, 4000);
-
-    return () => clearInterval(syncInterval);
-  }, [lectures]);
+    fetchAllDashboardData();
+  }, [fetchAllDashboardData]);
 
   const onRefresh = () => {
     setRefreshing(true);
-    fetchLecturesData();
+    fetchAllDashboardData();
   };
 
-  // ── Step 1: Lecturer Check-in (Sets Dynamic geofence coordinates) ──────
+  // Step 0: Anchor 10m GPS (if not yet set) & Start Attendance Window (10 minutes)
+  const handleStartAttendanceWindow = async (lectureId: number) => {
+    setStartingWindow(true);
+    try {
+      if (gpsAnchoredLectureId !== lectureId) {
+        const fix = await requestAndGetCurrentFix();
+        if (!fix) {
+          Alert.alert(
+            "GPS Required",
+            "Please enable Location Services and grant permission to set the 10m classroom geofence before starting the attendance window."
+          );
+          return;
+        }
+        await facultyApi.lecturerCheckIn(
+          lectureId,
+          fix.lat,
+          fix.lng,
+          DEFAULT_CLASSROOM_GEOFENCE_METERS
+        );
+        setGpsAnchoredLectureId(lectureId);
+      }
+
+      await attendanceApi.lecturerStartAttendance(lectureId, 10);
+      setWindowActiveLectureId(lectureId);
+      syncHeroLiveStatus(lectureId);
+      Alert.alert(
+        "Attendance Window Started",
+        "10m classroom GPS is live and the 10-minute attendance window is now open. Tap the reload icon to generate the projector code."
+      );
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Unable to start attendance window.";
+      Alert.alert("Start Window Failed", msg);
+    } finally {
+      setStartingWindow(false);
+    }
+  };
+
+  // Step 1: Switch on Mobile GPS (10m Geofence)
   const handleCheckIn = async (lectureId: number) => {
     setActionLoading((prev) => ({ ...prev, [lectureId]: true }));
     try {
-      const { status: permStatus } = await Location.requestForegroundPermissionsAsync();
-      if (permStatus !== "granted") {
-        Alert.alert("Location Denied", "Classroom check-in requires GPS location access.");
-        return;
+      const fix = await requestAndGetCurrentFix();
+      if (!fix) {
+        Alert.alert(
+          "GPS Required",
+          "Please enable Location Services and grant permission to set the 10m classroom geofence."
+        );
+        return null;
       }
 
-      const loc = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Balanced,
+      await facultyApi.lecturerCheckIn(
+        lectureId,
+        fix.lat,
+        fix.lng,
+        DEFAULT_CLASSROOM_GEOFENCE_METERS
+      );
+
+      setGpsAnchoredLectureId(lectureId);
+      setLectures((prev) =>
+        prev.map((l) => (l.id === lectureId ? { ...l, status: "active" } : l))
+      );
+      Alert.alert(
+        "10m Geofence Active",
+        `Classroom GPS anchored (±${fix.accuracyMeters != null ? Math.round(fix.accuracyMeters) : "?"}m accuracy). Now generate the attendance code.`
+      );
+      return fix;
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Failed to anchor classroom GPS.";
+      Alert.alert("GPS Check-In Error", msg);
+      return null;
+    } finally {
+      setActionLoading((prev) => ({ ...prev, [lectureId]: false }));
+    }
+  };
+
+  // Step 2: Generate Code & Start Attendance Window
+  const handleGenerateCode = async (lectureId: number) => {
+    setCodeGenerating(true);
+    try {
+      let gpsFix = facultyGpsLocation;
+      if (!gpsFix || gpsAnchoredLectureId !== lectureId) {
+        gpsFix = await handleCheckIn(lectureId);
+        if (!gpsFix) return;
+      }
+
+      const res = await facultyApi.generateLectureCode(lectureId, {
+        latitude: gpsFix.lat,
+        longitude: gpsFix.lng,
+        geofence_radius_m: DEFAULT_CLASSROOM_GEOFENCE_METERS,
       });
 
-      const lat = loc.coords.latitude;
-      const lon = loc.coords.longitude;
-
-      const res = await attendanceApi.lecturerCheckIn(lectureId, lat, lon);
-      Alert.alert("📍 Checked In", res.message || "Classroom geofence registered at your location.");
-
-      const nextStatus = await attendanceApi.getLecturerAttendanceStatus(lectureId);
-      setSessionStatuses((prev) => ({ ...prev, [lectureId]: nextStatus }));
-    } catch (err: any) {
-      console.error("Check-in failed:", err);
-      Alert.alert("Check-In Failed", err.message || err.data?.error || "Could not check in.");
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [lectureId]: false }));
-    }
-  };
-
-  // ── Step 2: Lecturer Start Attendance Window (3 mins) ──────────────────
-  const handleStartAttendance = async (lectureId: number) => {
-    setActionLoading((prev) => ({ ...prev, [lectureId]: true }));
-    try {
-      const res = await attendanceApi.lecturerStartAttendance(lectureId);
-      Alert.alert("⏰ Period Started", res.message || "Attendance period is open for 3 minutes.");
-
-      const nextStatus = await attendanceApi.getLecturerAttendanceStatus(lectureId);
-      setSessionStatuses((prev) => ({ ...prev, [lectureId]: nextStatus }));
-    } catch (err: any) {
-      console.error("Start session failed:", err);
-      Alert.alert("Activation Failed", err.message || err.data?.error || "Could not start attendance window.");
-    } finally {
-      setActionLoading((prev) => ({ ...prev, [lectureId]: false }));
-    }
-  };
-
-  // ── Fetch Manual requests review ──────────────────────────────────────
-  const handleOpenRequests = async (lecture: Lecture) => {
-    setActiveLecture(lecture);
-    setLoadingRequests(true);
-    setRequestsModalVisible(true);
-    setSelectedIds([]);
-
-    try {
-      const data = await attendanceApi.getLecturerManualRequests(lecture.id);
-      setManualRequests(data || []);
-    } catch (err) {
-      console.error("Failed to load manual requests:", err);
-    } finally {
-      setLoadingRequests(false);
-    }
-  };
-
-  // ── Approve/Reject Manual Request ─────────────────────────────────────
-  const handleReviewRequest = async (requestId: number, action: "approve" | "reject") => {
-    try {
-      const res = await attendanceApi.lecturerApproveManualRequest(requestId, action);
-      Alert.alert("Success", res.message || `Request ${action}d.`);
-
-      setManualRequests((prev) => prev.filter((r) => r.id !== requestId));
-      setSelectedIds((prev) => prev.filter((id) => id !== requestId));
-
-      if (activeLecture) {
-        const nextStatus = await attendanceApi.getLecturerAttendanceStatus(activeLecture.id);
-        setSessionStatuses((prev) => ({ ...prev, [activeLecture.id]: nextStatus }));
+      if (res?.code) {
+        setHeroCheckInCode(res.code);
+        Alert.alert(
+          "Attendance Code Ready",
+          `Code: ${res.code}\nStudents within ${DEFAULT_CLASSROOM_GEOFENCE_METERS}m can now verify GPS, enter this code, and complete live attendance.`
+        );
       }
     } catch (err: any) {
-      Alert.alert("Review Failed", err.message || err.data?.error || "Failed to process approval.");
-    }
-  };
-
-  const toggleSelectAll = () => {
-    if (selectedIds.length === manualRequests.length) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(manualRequests.map((r) => r.id));
-    }
-  };
-
-  const handleBulkReview = async (action: "approve" | "reject") => {
-    if (selectedIds.length === 0) return;
-    setBulkActionLoading(true);
-    try {
-      const res = await attendanceApi.lecturerBulkApproveManualRequests(selectedIds, action);
-      Alert.alert("Bulk Success", res.message || `Processed ${selectedIds.length} requests.`);
-
-      setManualRequests((prev) => prev.filter((r) => !selectedIds.includes(r.id)));
-      setSelectedIds([]);
-
-      if (activeLecture) {
-        const nextStatus = await attendanceApi.getLecturerAttendanceStatus(activeLecture.id);
-        setSessionStatuses((prev) => ({ ...prev, [activeLecture.id]: nextStatus }));
-      }
-    } catch (err: any) {
-      Alert.alert("Bulk Action Failed", err.message || err.data?.error || "Could not complete bulk operation.");
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.detail ||
+        err?.message ||
+        "Unable to generate attendance code.";
+      Alert.alert("Code Generation Failed", msg);
     } finally {
-      setBulkActionLoading(false);
+      setCodeGenerating(false);
     }
   };
 
-  const handleOpenDeviceResets = async () => {
-    setLoadingDeviceResets(true);
-    setDeviceResetsModalVisible(true);
-    try {
-      const data = await attendanceApi.getLecturerDeviceResetRequests();
-      setDeviceResets(data || []);
-    } catch (err) {
-      if (!isAuthOrPermissionError(err)) console.error("Failed to load device resets:", err);
-    } finally {
-      setLoadingDeviceResets(false);
-    }
-  };
+  // Profile data
+  const displayName =
+    user?.first_name || user?.last_name
+      ? `Dr. ${user.first_name || ""} ${user.last_name || ""}`.trim()
+      : user?.username || "Faculty Member";
 
-  const handleReviewDeviceReset = async (requestId: number, action: "approve" | "reject") => {
-    try {
-      const res = await attendanceApi.lecturerApproveDeviceResetRequest(requestId, action);
-      Alert.alert("Success", res.message || `Reset request ${action}d.`);
+  const initials =
+    user?.first_name && user?.last_name
+      ? `${user.first_name[0]}${user.last_name[0]}`.toUpperCase()
+      : (user?.username?.slice(0, 2) || "FM").toUpperCase();
 
-      setDeviceResets((prev) => prev.filter((r) => r.id !== requestId));
-    } catch (err: any) {
-      Alert.alert("Review Failed", err.message || err.data?.error || "Failed to process reset approval.");
-    }
-  };
+  const designation = user?.role === "Department Head" ? "Head of Department" : "Associate Professor";
+  const deptName = user?.department || "Computer Science & Eng.";
 
-  const handleLogout = async () => {
-    Alert.alert("Sign Out", "Are you sure you want to log out?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Log Out",
-        style: "destructive",
-        onPress: async () => {
-          await logout();
-          router.replace(ROUTES.AUTH.LOGIN);
-        },
-      },
-    ]);
-  };
+  // Today at a Glance Computations
+  const totalLecturesCount = lectures.length;
+  const completedSessionsCount = lectures.filter((l) => l.status === "marked").length;
+  const pendingSessionsCount = totalLecturesCount - completedSessionsCount;
 
-  const userInitials = (user?.username || "L")[0].toUpperCase();
-
-  const formatTimer = (secs: number) => {
-    const mins = Math.floor(secs / 60);
-    const remainingSecs = secs % 60;
-    return `${mins}m ${remainingSecs.toString().padStart(2, "0")}s`;
-  };
-
-  // Quick Access particulars items array
-  const particularsItems = [
+  // Active Pending Categories (SHOW ONLY NON-ZERO PER REQUIREMENT)
+  const allPendingCategories: PendingCategory[] = [
     {
-      id: "report",
-      title: "Conducted Lectures Report",
-      subtitle: "View history and filter classes by Date",
-      iconName: "bar-chart-2" as const,
-      onPress: () => router.push(ROUTES.APP.LECTURER_HISTORY),
-      highlightSubtitle: false,
+      id: "attendance_requests",
+      title: "Attendance Review Disputes",
+      count: attendanceDisputesCount,
+      unit: "requests",
+      icon: "fact-check",
+      color: "#5300B7",
+      bgColor: "#F7EDFF",
+      route: ROUTES.FACULTY.ATTENDANCE,
     },
     {
-      id: "leave",
-      title: "Leave Management",
-      subtitle: "Apply for leave and check your balance",
-      iconName: "calendar" as const,
-      onPress: () => router.push(ROUTES.APP.LEAVE),
-      highlightSubtitle: false,
+      id: "assignment_grading",
+      title: "Ungraded Submissions",
+      count: ungradedAssignmentsCount,
+      unit: "to grade",
+      icon: "assignment-turned-in",
+      color: "#8F4200",
+      bgColor: "#FFF2EB",
+      route: ROUTES.FACULTY.ASSIGNMENTS,
     },
     {
-      id: "payslips",
-      title: "Payslips",
-      subtitle: "Monthly salary and deductions",
-      iconName: "dollar-sign" as const,
-      onPress: () => router.push(ROUTES.APP.PAYSLIPS),
-      highlightSubtitle: false,
+      id: "device_resets",
+      title: "Device Lock Resets",
+      count: deviceResetsCount,
+      unit: "requests",
+      icon: "phonelink-lock",
+      color: "#BA1A1A",
+      bgColor: "#FFDAD6",
+      route: ROUTES.FACULTY.ATTENDANCE,
+      onPress: () => setDeviceResetsModalVisible(true),
     },
     {
-      id: "notifications",
-      title: "Notifications",
-      subtitle: "Correction reviews, approvals and alerts",
-      iconName: "bell" as const,
-      onPress: () => router.push(ROUTES.APP.NOTIFICATIONS),
-      highlightSubtitle: false,
+      id: "revaluations",
+      title: "Revaluation Paper Reviews",
+      count: revaluationsCount,
+      unit: "papers",
+      icon: "grading",
+      color: "#006C4A",
+      bgColor: "#E6FAF0",
+      route: ROUTES.FACULTY.VALUATION,
     },
-    ...(isHodOrAdmin
-      ? [
-          {
-            id: "deviceResets",
-            title: "Biometric Reset Tickets",
-            subtitle:
-              deviceResets.length > 0
-                ? `${deviceResets.length} pending student reset requests`
-                : "No pending reset requests",
-            iconName: "shield" as const,
-            onPress: handleOpenDeviceResets,
-            highlightSubtitle: deviceResets.length > 0,
-          },
-        ]
-      : []),
-    ...(hasBusConductorAccess(user)
-      ? [
-          {
-            id: "busConductor",
-            title: "Bus Route Conductor Panel",
-            subtitle: "Start live GPS stream and track stop passenger tallies",
-            iconName: "truck" as const,
-            onPress: () => router.push(ROUTES.APP.BUS_TRACKING),
-            highlightSubtitle: true,
-          },
-        ]
-      : []),
+    {
+      id: "clearance",
+      title: "No-Dues Clearance Approvals",
+      count: clearanceInboxCount,
+      unit: "students",
+      icon: "verified",
+      color: "#5300B7",
+      bgColor: "#F7EDFF",
+      route: ROUTES.FACULTY.CLEARANCE,
+    },
+    {
+      id: "substitutions",
+      title: "Peer Leave Substitutions",
+      count: substitutionRequestsCount,
+      unit: "pending",
+      icon: "swap-horiz",
+      color: "#8F4200",
+      bgColor: "#FFF2EB",
+      route: ROUTES.FACULTY.LEAVE,
+    },
   ];
 
+  // Filter ONLY non-zero categories
+  const activePendingCategories = allPendingCategories.filter((cat) => cat.count > 0);
+  const totalPendingTasksCount = activePendingCategories.reduce((sum, cat) => sum + cat.count, 0);
+
+  // Ongoing lectures first, then upcoming lectures for today
+  const { ongoing: ongoingLectures, upcoming: upcomingLectures } =
+    getDashboardLectures(lectures);
+  const isNextLectureOngoing = ongoingLectures.length > 0;
+  const nextLecture = ongoingLectures[0] || upcomingLectures[0] || null;
+  const nextLectureStartsIn = nextLecture
+    ? formatStartsIn(nextLecture.start_time)
+    : null;
+
+  // Sync live attendance-window status for the active/ongoing hero lecture
+  const syncHeroLiveStatus = useCallback(async (lectureId: number) => {
+    try {
+      const liveStatus = await facultyApi.getLiveAttendanceStatus(lectureId);
+      if (liveStatus?.code) {
+        setHeroCheckInCode(liveStatus.code);
+      }
+      setGpsAnchoredLectureId((prev) =>
+        liveStatus?.is_checked_in ? lectureId : prev === lectureId ? null : prev
+      );
+      setWindowActiveLectureId((prev) =>
+        liveStatus?.session_active ? lectureId : prev === lectureId ? null : prev
+      );
+    } catch {
+      // ignore polling errors
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!nextLecture?.id) return;
+    syncHeroLiveStatus(nextLecture.id);
+    const timer = setInterval(() => {
+      syncHeroLiveStatus(nextLecture.id);
+    }, 10000);
+    return () => clearInterval(timer);
+  }, [nextLecture?.id, syncHeroLiveStatus]);
+
+  const isFaceRegistered =
+    user?.is_face_registered ?? user?.student_profile?.is_face_registered;
+  const showFacePrompt = isFaceRegistered === false;
+
   return (
-    <View className="flex-1 bg-[#F8FAFC]">
-      <StatusBar barStyle="dark-content" backgroundColor="transparent" translucent />
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FAF9FB" translucent={false} />
 
-      {/* Sticky Animated Header */}
-      <Animated.View
-        pointerEvents={showStickyHeader ? "auto" : "none"}
-        style={{
-          paddingTop: insets.top + 12,
-          transform: [{ translateY: slideAnim }],
-          opacity: opacityAnim,
-        }}
-        className="absolute top-0 left-0 right-0 bg-white/95 border-b border-slate-100 flex-row justify-between items-center px-6 pb-3.5 z-50 shadow-sm"
+      {/* 1. FACULTY GREETING & PROFILE HEADER */}
+      <View
+        style={[
+          styles.header,
+          {
+            paddingTop: Platform.OS === "ios" ? insets.top + 6 : insets.top + 10,
+            paddingBottom: 12,
+          },
+        ]}
       >
-        <Text className="text-[16px] font-extrabold text-slate-800" numberOfLines={1}>
-          {user?.username || "Lecturer"}
-        </Text>
-        <View className="flex-row items-center">
-          <Feather name="calendar" size={14} color="#5D1E62" className="mr-1.5" />
-          <Text className="text-xs font-bold text-[#5D1E62] uppercase tracking-wider">{getFormattedDate()}</Text>
-        </View>
-      </Animated.View>
+        <View style={styles.headerLeft}>
+          {/* Hamburger Menu Icon */}
+          <TouchableOpacity
+            onPress={() => setDrawerVisible(true)}
+            activeOpacity={0.7}
+            style={styles.iconButton}
+            accessibilityLabel="Open Navigation Menu"
+          >
+            <MaterialIcons name="menu" size={20} color="#1A1C1D" />
+          </TouchableOpacity>
 
+          {/* Profile Avatar (Tappable to Profile) */}
+          <TouchableOpacity
+            onPress={() => router.push(ROUTES.FACULTY.PROFILE_STANDALONE)}
+            activeOpacity={0.8}
+            style={styles.avatarButton}
+            accessibilityLabel="Open Faculty Profile"
+          >
+            {!avatarError ? (
+              <Image
+                source={{
+                  uri: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80",
+                }}
+                style={styles.avatarPhoto}
+                onError={() => setAvatarError(true)}
+              />
+            ) : (
+              <View style={styles.avatarInitialsContainer}>
+                <Text style={styles.avatarInitialsText}>{initials}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Greeting & Designation */}
+          <View style={styles.headerTitleContainer}>
+            <Text style={styles.profTitle} numberOfLines={1}>
+              {displayName}
+            </Text>
+            <Text style={styles.profSubtitle} numberOfLines={1}>
+              {designation} · {deptName.split(" ")[0]}
+            </Text>
+          </View>
+        </View>
+
+        {/* 8. NOTIFICATIONS ICON WITH UNREAD BADGE */}
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            onPress={() => router.push(ROUTES.FACULTY.NOTIFICATIONS)}
+            activeOpacity={0.7}
+            style={styles.iconButton}
+            accessibilityLabel={`Notifications, ${unreadCount} unread`}
+          >
+            <MaterialIcons name="notifications-none" size={22} color="#1A1C1D" />
+          </TouchableOpacity>
+          {unreadCount > 0 && (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{unreadCount > 99 ? "99+" : unreadCount}</Text>
+            </View>
+          )}
+        </View>
+      </View>
+
+      {/* Main Scroll Content */}
       <ScrollView
-        className="flex-1"
-        contentContainerStyle={{
-          paddingHorizontal: 24,
-          paddingTop: Platform.OS === "ios" ? insets.top + 16 : insets.top + 20,
-          paddingBottom: 40,
-        }}
-        onScroll={handleScroll}
-        scrollEventThrottle={16}
+        style={styles.scrollView}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#5D1E62" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#5300B7" />
         }
       >
-        {/* Header Section */}
-        <View className="flex-row justify-between items-center mb-6">
-          <View className="flex-1 mr-4">
-            <Text className="text-slate-400 text-[13px] font-semibold">Welcome back,</Text>
-            <Text className="text-slate-800 text-[22px] font-black mt-0.5" numberOfLines={1}>
-              {user?.username || "Lecturer"}
-            </Text>
-            <View className="self-start bg-[#5D1E62] px-2.5 py-0.5 rounded-md mt-1.5">
-              <Text className="text-white text-[9px] font-black tracking-widest uppercase">FACULTY</Text>
+        {/* Error notification banner if any */}
+        {loadError && (
+          <View style={styles.errorBanner}>
+            <MaterialIcons name="info-outline" size={18} color="#BA1A1A" style={{ marginRight: 6 }} />
+            <Text style={styles.errorBannerText}>{loadError}</Text>
+            <TouchableOpacity onPress={fetchAllDashboardData} activeOpacity={0.7} style={styles.retryBtn}>
+              <Text style={styles.retryBtnText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Face Registration Prompt */}
+        {showFacePrompt && (
+          <View style={styles.facePromptBanner}>
+            <View style={styles.facePromptIconWrap}>
+              <MaterialIcons name="face" size={22} color="#5300B7" />
             </View>
-          </View>
-
-          <TouchableOpacity
-            onPress={() => router.push(ROUTES.APP.PROFILE)}
-            activeOpacity={0.7}
-            className="w-12 h-12 bg-white border-2 border-slate-100 rounded-full justify-center items-center shadow-sm"
-          >
-            <Text className="text-[#5D1E62] font-black text-base">{userInitials}</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Quick Access Section - Unified Particulars Container */}
-        <View className="mb-6">
-          <Text className="text-[18px] font-black text-slate-800 tracking-tight mb-3">Quick Access</Text>
-          <View className="bg-white rounded-xl border border-slate-100 shadow-sm overflow-hidden">
-            {particularsItems.map((item, index) => (
-              <ParticularItemRow
-                key={item.id}
-                iconName={item.iconName}
-                title={item.title}
-                subtitle={item.subtitle}
-                onPress={item.onPress}
-                isLast={index === particularsItems.length - 1}
-                highlightSubtitle={item.highlightSubtitle}
-              />
-            ))}
-          </View>
-        </View>
-
-        {/* Today's Lectures Section */}
-        <View className="mb-6">
-          <View className="flex-row justify-between items-center mb-3 p-2">
-            <Text className="text-[18px] font-black text-slate-800 tracking-tight">Today's Lectures</Text>
-            <View className="bg-purple-50 border border-purple-100 px-2.5 py-1 rounded-md">
-              <Text className="text-[#5D1E62] text-[11px] font-bold">
-                {lectures.length} scheduled
+            <View style={{ flex: 1 }}>
+              <Text style={styles.facePromptTitle}>Register Your Face</Text>
+              <Text style={styles.facePromptSubtitle}>
+                Complete face registration for attendance verification.
               </Text>
             </View>
+            <TouchableOpacity
+              style={styles.facePromptBtn}
+              onPress={() => router.push(ROUTES.FACULTY.REGISTER_FACE)}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.facePromptBtnText}>Register</Text>
+            </TouchableOpacity>
           </View>
+        )}
 
-          {loadingLectures ? (
-            <ActivityIndicator size="large" color="#5D1E62" className="my-8" />
-          ) : lectures.length === 0 ? (
-            <View className="bg-white rounded-xl p-5 border border-slate-100 shadow-sm items-center justify-center">
-              <View className="w-12 h-12 bg-purple-50 rounded-lg justify-center items-center mb-3">
-                <Feather name="calendar" size={22} color="#5D1E62" />
+        {/* Faculty Self Check-In Banner */}
+        <TouchableOpacity
+          onPress={() => router.push(ROUTES.FACULTY.SELF_ATTENDANCE)}
+          activeOpacity={0.85}
+          style={styles.selfAttendanceCard}
+        >
+          <View style={styles.selfAttendanceIcon}>
+            <MaterialIcons name="verified-user" size={20} color="#5300B7" />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.selfAttendanceTitle}>Mark My Attendance</Text>
+            <Text style={styles.selfAttendanceSub}>
+              GPS & live face check-in for faculty
+            </Text>
+          </View>
+          <View style={styles.selfAttendanceBtn}>
+            <Text style={styles.selfAttendanceBtnText}>Check In</Text>
+          </View>
+        </TouchableOpacity>
+
+        {/* 2. TODAY AT A GLANCE (3 Summary Cards) */}
+        <View style={styles.atAGlanceSection}>
+          <Text style={styles.glanceHeaderTitle}>Today at a Glance · {getFormattedDate()}</Text>
+
+          <View style={styles.metricsRow}>
+            {/* Total Lectures */}
+            <View style={styles.metricCard}>
+              <Text style={styles.metricLabel}>Lectures Today</Text>
+              <View style={styles.metricValueRow}>
+                <Text style={styles.metricValueDark}>{totalLecturesCount}</Text>
+                <Text style={styles.metricUnit}>periods</Text>
               </View>
-              <Text className="text-slate-800 font-bold text-sm">No lectures scheduled for today</Text>
-              <Text className="text-slate-400 text-xs mt-1">Enjoy your free time!</Text>
             </View>
-          ) : (
-            <View className="gap-4">
-              {lectures.map((lec) => {
-                const statusItem = sessionStatuses[lec.id] || {
-                  is_checked_in: false,
-                  session_active: false,
-                  seconds_remaining: 0,
-                  marked_students_count: 0,
-                  marked_students: [],
-                  pending_requests_count: 0,
-                };
 
-                const isLoading = actionLoading[lec.id] || false;
+            {/* Attendance Completed / Pending */}
+            <TouchableOpacity
+              onPress={() => router.push(ROUTES.FACULTY.ATTENDANCE)}
+              activeOpacity={0.7}
+              style={styles.metricCard}
+            >
+              <Text style={styles.metricLabel}>Attendance</Text>
+              <View style={styles.metricValueRow}>
+                <Text style={styles.metricValueGreen}>{completedSessionsCount}</Text>
+                <Text style={styles.metricUnit}>/ {totalLecturesCount} done</Text>
+              </View>
+            </TouchableOpacity>
 
-                return (
-                  <View key={lec.id} className="bg-white rounded-xl p-5 border border-slate-100 shadow-sm">
-                    {/* Lecture Header */}
-                    <View className="flex-row justify-between items-start mb-2">
-                      <View className="bg-purple-50 border border-purple-100 px-3 py-1 rounded-md">
-                        <Text className="text-[#5D1E62] font-black text-xs">{lec.subject || "Subject"}</Text>
-                      </View>
-                      <View className="flex-row items-center bg-slate-50 px-2.5 py-1 rounded-md border border-slate-100">
-                        <Feather name="clock" size={12} color="#64748b" className="mr-1" />
-                        <Text className="text-slate-600 text-xs font-bold">
-                          {formatTimeStr(lec.start_time)} - {formatTimeStr(lec.end_time)}
-                        </Text>
-                      </View>
-                    </View>
+            {/* Total Pending Tasks */}
+            <View style={styles.metricCard}>
+              <Text style={styles.metricLabel}>Pending Tasks</Text>
+              <View style={styles.metricValueRow}>
+                <Text style={styles.metricValueAmber}>{totalPendingTasksCount}</Text>
+                <Text style={styles.metricUnit}>items</Text>
+              </View>
+            </View>
+          </View>
+        </View>
 
-                    {/* Lecture Title & Room */}
-                    <Text className="text-slate-800 font-extrabold text-[16px] mb-1">{lec.name}</Text>
-                    <View className="flex-row items-center mb-3">
-                      <Feather name="map-pin" size={13} color="#94a3b8" className="mr-1" />
-                      <Text className="text-slate-400 text-xs font-semibold">
-                        Room: {lec.classroom_name || "Classroom"}
+        {/* 3. NEXT LECTURE CARD */}
+        {nextLecture ? (
+          <View style={styles.sectionContainer}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>
+                {isNextLectureOngoing ? "Ongoing Lecture" : "Upcoming Lecture"}
+              </Text>
+              <View style={styles.livePulseContainer}>
+                <View style={styles.livePulseDot} />
+                <Text style={styles.livePulseText}>
+                  {isNextLectureOngoing || nextLecture.status === "active"
+                    ? "Live Now"
+                    : nextLectureStartsIn || "Upcoming Next"}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.heroCard}>
+              {/* Header: Time & Status */}
+              <View style={styles.cardHeaderRow}>
+                <View style={[styles.cardHeaderLeft, { flex: 1, marginRight: 8 }]}>
+                  <Text style={styles.heroTime} numberOfLines={1}>
+                    {formatTimeStr(nextLecture.start_time)} – {formatTimeStr(nextLecture.end_time)}
+                  </Text>
+                </View>
+
+                {nextLecture.is_substitute ? (
+                  <View style={styles.substitutePill}>
+                    <Text style={styles.substitutePillText}>Substitute</Text>
+                  </View>
+                ) : (
+                  <View
+                    style={
+                      nextLecture.status === "marked"
+                        ? styles.markedPill
+                        : nextLecture.status === "active"
+                        ? styles.activePill
+                        : styles.pendingPill
+                    }
+                  >
+                    <Text
+                      style={
+                        nextLecture.status === "marked"
+                          ? styles.markedPillText
+                          : nextLecture.status === "active"
+                          ? styles.activePillText
+                          : styles.pendingPillText
+                      }
+                    >
+                      {nextLecture.status === "marked"
+                        ? "Marked"
+                        : nextLecture.status === "active"
+                        ? "Live Now"
+                        : "Check-In Ready"}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Course Title, Classroom & Section */}
+              <Text style={styles.heroTitle}>{nextLecture.name}</Text>
+              <View style={styles.heroMetaRow}>
+                <MaterialIcons name="meeting-room" size={15} color="#7B7486" style={{ marginRight: 4 }} />
+                <Text style={styles.heroRoom}>{nextLecture.classroom_name}</Text>
+                <Text style={styles.metaDivider}>·</Text>
+                <Text style={styles.heroSection}>{nextLecture.section || "Sem 3 · Sec A"}</Text>
+              </View>
+
+              {/* Projector Code Box & GPS (only after Attendance Window is started) */}
+              {windowActiveLectureId === nextLecture.id && (
+                <View style={styles.codeBox}>
+                  <View style={{ width: "100%" }}>
+                    <Text style={styles.codeBoxTitle}>Projector Check-In Code</Text>
+                    <Text style={styles.codeBoxSubtitle}>
+                      {gpsAnchoredLectureId === nextLecture.id
+                        ? `10m GPS active · Students enter code & pass live test`
+                        : `Start 10m GPS & tap reload to generate code`}
+                    </Text>
+                  </View>
+                  <View style={styles.codeValueRow}>
+                    <View style={styles.codeBadgePill}>
+                      <Text
+                        style={styles.codeBoxValue}
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                      >
+                        {heroCheckInCode || "—"}
                       </Text>
                     </View>
-
-                    <View className="h-[1px] bg-slate-100 my-3" />
-
-                    {/* Status Badges */}
-                    <View className="flex-row flex-wrap gap-2 mb-4">
-                      {statusItem.is_checked_in ? (
-                        <View className="bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-md flex-row items-center">
-                          <Feather name="check-circle" size={12} color="#059669" className="mr-1.5" />
-                          <Text className="text-emerald-700 text-xs font-bold">Checked In</Text>
-                        </View>
+                    <TouchableOpacity
+                      onPress={() => handleGenerateCode(nextLecture.id)}
+                      disabled={codeGenerating}
+                      activeOpacity={0.8}
+                      style={styles.codeReloadBtn}
+                      accessibilityLabel="Generate or Reload Attendance Code"
+                    >
+                      {codeGenerating ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
                       ) : (
-                        <View className="bg-amber-50 border border-amber-200 px-3 py-1 rounded-md flex-row items-center">
-                          <Feather name="alert-circle" size={12} color="#d97706" className="mr-1.5" />
-                          <Text className="text-amber-700 text-xs font-bold">Not Checked In</Text>
-                        </View>
+                        <MaterialIcons name="refresh" size={20} color="#FFFFFF" />
                       )}
-
-                      {statusItem.session_active && (
-                        <View className="bg-rose-50 border border-rose-200 px-3 py-1 rounded-md flex-row items-center">
-                          <View className="w-2 h-2 rounded-full bg-rose-500 mr-1.5" />
-                          <Text className="text-rose-700 text-xs font-extrabold">
-                            Window Open: {formatTimer(statusItem.seconds_remaining)}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    {/* Dashboard Controls */}
-                    <View className="mb-3">
-                      {!statusItem.is_checked_in && (
-                        <TouchableOpacity
-                          onPress={() => handleCheckIn(lec.id)}
-                          disabled={isLoading}
-                          activeOpacity={0.8}
-                          className="bg-[#5D1E62] py-3 px-4 rounded-xl flex-row items-center justify-center shadow-sm"
-                        >
-                          {isLoading ? (
-                            <ActivityIndicator size="small" color="#FFF" />
-                          ) : (
-                            <>
-                              <Feather name="map-pin" size={15} color="#FFF" className="mr-2" />
-                              <Text className="text-white font-extrabold text-xs">Room Check-In</Text>
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      )}
-
-                      {statusItem.is_checked_in && !statusItem.session_active && statusItem.seconds_remaining === 0 && (
-                        <TouchableOpacity
-                          onPress={() => handleStartAttendance(lec.id)}
-                          disabled={isLoading}
-                          activeOpacity={0.8}
-                          className="bg-emerald-600 py-3 px-4 rounded-xl flex-row items-center justify-center shadow-sm"
-                        >
-                          {isLoading ? (
-                            <ActivityIndicator size="small" color="#FFF" />
-                          ) : (
-                            <>
-                              <Feather name="play-circle" size={15} color="#FFF" className="mr-2" />
-                              <Text className="text-white font-extrabold text-xs">Start Attendance Window (3m)</Text>
-                            </>
-                          )}
-                        </TouchableOpacity>
-                      )}
-
-                      {statusItem.is_checked_in && statusItem.session_active && (
-                        <View className="bg-blue-600 py-3 px-4 rounded-xl flex-row items-center justify-center shadow-sm">
-                          <Feather name="key" size={15} color="#FFF" className="mr-2" />
-                          <Text className="text-white font-black text-xs tracking-wider">
-                            Code: {statusItem.code || "..."}
-                          </Text>
-                        </View>
-                      )}
-                    </View>
-
-                    {/* Live Stats panel (only when checked in) */}
-                    {statusItem.is_checked_in && (
-                      <View className="bg-slate-50 border border-slate-100 rounded-xl p-3 gap-2">
-                        <TouchableOpacity
-                          onPress={() => {
-                            setActiveLecture(lec);
-                            setStudentsModalVisible(true);
-                          }}
-                          activeOpacity={0.7}
-                          className="flex-row items-center justify-between py-1"
-                        >
-                          <Text className="text-slate-600 font-bold text-xs">Verified Students</Text>
-                          <View className="flex-row items-center">
-                            <Text className="text-[#5D1E62] font-black text-xs mr-1">
-                              {statusItem.marked_students_count} present
-                            </Text>
-                            <Feather name="chevron-right" size={14} color="#5D1E62" />
-                          </View>
-                        </TouchableOpacity>
-
-                        {statusItem.pending_requests_count > 0 ? (
-                          <TouchableOpacity
-                            onPress={() => handleOpenRequests(lec)}
-                            activeOpacity={0.8}
-                            className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 flex-row items-center justify-between mt-1"
-                          >
-                            <View className="flex-row items-center flex-1 mr-2">
-                              <Feather name="alert-triangle" size={14} color="#d97706" className="mr-2" />
-                              <Text className="text-amber-800 font-bold text-xs" numberOfLines={1}>
-                                {statusItem.pending_requests_count} manual requests pending
-                              </Text>
-                            </View>
-                            <Text className="text-amber-900 font-extrabold text-xs">Review ❯</Text>
-                          </TouchableOpacity>
-                        ) : (
-                          <Text className="text-slate-400 font-semibold text-[11px] text-center mt-1">
-                            No pending manual override requests
-                          </Text>
-                        )}
-                      </View>
-                    )}
+                    </TouchableOpacity>
                   </View>
-                );
-              })}
+                </View>
+              )}
+
+              {/* Prominent Action Buttons */}
+              <View style={styles.actionRow}>
+                {nextLecture.meeting_url ? (
+                  <TouchableOpacity
+                    onPress={() => nextLecture.meeting_url && Linking.openURL(nextLecture.meeting_url)}
+                    activeOpacity={0.85}
+                    style={styles.btnPrimary}
+                  >
+                    <MaterialIcons name="videocam" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                    <Text style={styles.btnPrimaryText}>Join Online Class</Text>
+                  </TouchableOpacity>
+                ) : windowActiveLectureId !== nextLecture.id ? (
+                  <TouchableOpacity
+                    onPress={() => handleStartAttendanceWindow(nextLecture.id)}
+                    disabled={startingWindow}
+                    activeOpacity={0.85}
+                    style={styles.btnPrimary}
+                  >
+                    {startingWindow ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <MaterialIcons name="play-circle-outline" size={18} color="#FFFFFF" style={{ marginRight: 6 }} />
+                        <Text style={styles.btnPrimaryText}>Start Attendance Window</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => handleCheckIn(nextLecture.id)}
+                    disabled={actionLoading[nextLecture.id]}
+                    activeOpacity={0.85}
+                    style={[
+                      styles.btnPrimary,
+                      (gpsAnchoredLectureId === nextLecture.id ||
+                        nextLecture.status === "active") &&
+                        styles.btnGpsLive,
+                    ]}
+                  >
+                    {actionLoading[nextLecture.id] ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <MaterialIcons
+                          name={
+                            gpsAnchoredLectureId === nextLecture.id ||
+                            nextLecture.status === "active"
+                              ? "gps-fixed"
+                              : "my-location"
+                          }
+                          size={17}
+                          color="#FFFFFF"
+                          style={{ marginRight: 6 }}
+                        />
+                        <Text style={styles.btnPrimaryText}>
+                          {gpsAnchoredLectureId === nextLecture.id ||
+                          nextLecture.status === "active"
+                            ? "GPS Live"
+                            : "Start Live GPS"}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={() =>
+                    router.push({
+                      pathname: ROUTES.FACULTY.ATTENDANCE,
+                      params: { tab: "rollcall" },
+                    })
+                  }
+                  activeOpacity={0.8}
+                  style={styles.btnTertiary}
+                  accessibilityLabel="Manual Roll Call"
+                >
+                  <MaterialIcons name="fact-check" size={18} color="#1A1C1D" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.sectionContainer}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={styles.sectionTitle}>Next Lecture</Text>
+            </View>
+            <View style={styles.emptyPendingCard}>
+              <MaterialIcons name="event-available" size={32} color="#5300B7" style={{ marginBottom: 6 }} />
+              <Text style={styles.emptyPendingTitle}>No lectures scheduled for today</Text>
+              <Text style={styles.emptyPendingSubtitle}>Check the timetable tab for other days.</Text>
+            </View>
+          </View>
+        )}
+
+        {/* 5. PENDING ACTIONS (SHOW ONLY CATEGORIES WITH PENDING ITEMS) */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Pending Actions</Text>
+            {totalPendingTasksCount > 0 && (
+              <View style={styles.pendingBadge}>
+                <Text style={styles.pendingBadgeText}>{totalPendingTasksCount} items</Text>
+              </View>
+            )}
+          </View>
+
+          {activePendingCategories.length === 0 ? (
+            <View style={styles.emptyPendingCard}>
+              <MaterialIcons name="check-circle" size={32} color="#006C4A" style={{ marginBottom: 6 }} />
+              <Text style={styles.emptyPendingTitle}>All caught up!</Text>
+              <Text style={styles.emptyPendingSubtitle}>
+                No pending attendance disputes, grading, or clearance approvals right now.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.pendingListContainer}>
+              {activePendingCategories.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  onPress={() => {
+                    if (item.onPress) {
+                      item.onPress();
+                    } else {
+                      router.push(item.route as any);
+                    }
+                  }}
+                  activeOpacity={0.7}
+                  style={styles.pendingItemRow}
+                >
+                  <View style={[styles.pendingIconBox, { backgroundColor: item.bgColor }]}>
+                    <MaterialIcons name={item.icon} size={20} color={item.color} />
+                  </View>
+
+                  <View style={styles.pendingTextCol}>
+                    <Text style={styles.pendingItemTitle}>{item.title}</Text>
+                    <Text style={styles.pendingItemUnit}>Requires review</Text>
+                  </View>
+
+                  <View style={styles.pendingRightWrap}>
+                    <View style={styles.pendingCountPill}>
+                      <Text style={styles.pendingCountPillText}>
+                        {item.count} {item.unit}
+                      </Text>
+                    </View>
+                    <MaterialIcons name="chevron-right" size={20} color="#7B7486" />
+                  </View>
+                </TouchableOpacity>
+              ))}
             </View>
           )}
         </View>
 
+        {/* 6. QUICK ACTIONS SHORTCUTS */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Quick Actions</Text>
+            <TouchableOpacity
+              onPress={() => setShowMoreActions(!showMoreActions)}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.sectionLink}>
+                {showMoreActions ? "Show Less" : "More Actions →"}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Primary Quick Actions (Top 4 most-used) */}
+          <View style={styles.quickGrid}>
+            <TouchableOpacity
+              onPress={() => router.push(ROUTES.FACULTY.ATTENDANCE)}
+              activeOpacity={0.75}
+              style={styles.quickBtn}
+            >
+              <View style={[styles.quickIconCircle, { backgroundColor: "#F7EDFF" }]}>
+                <MaterialIcons name="fact-check" size={24} color="#5300B7" />
+              </View>
+              <Text style={styles.quickLabel}>Attendance</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push(ROUTES.FACULTY.TIMETABLE)}
+              activeOpacity={0.75}
+              style={styles.quickBtn}
+            >
+              <View style={[styles.quickIconCircle, { backgroundColor: "#E6FAF0" }]}>
+                <MaterialIcons name="calendar-month" size={24} color="#006C4A" />
+              </View>
+              <Text style={styles.quickLabel}>Timetable</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push(ROUTES.FACULTY.ASSIGNMENTS)}
+              activeOpacity={0.75}
+              style={styles.quickBtn}
+            >
+              <View style={[styles.quickIconCircle, { backgroundColor: "#FFF2EB" }]}>
+                <MaterialIcons name="assignment" size={24} color="#8F4200" />
+              </View>
+              <Text style={styles.quickLabel}>Assignments</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push(ROUTES.FACULTY.SYLLABUS_TRACKER)}
+              activeOpacity={0.75}
+              style={styles.quickBtn}
+            >
+              <View style={[styles.quickIconCircle, { backgroundColor: "#F4F3F5" }]}>
+                <MaterialIcons name="trending-up" size={24} color="#1A1C1D" />
+              </View>
+              <Text style={styles.quickLabel}>Syllabus</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Expanded Secondary Quick Actions */}
+          {showMoreActions && (
+            <View style={[styles.quickGrid, { marginTop: 12 }]}>
+              <TouchableOpacity
+                onPress={() => router.push(ROUTES.FACULTY.VALUATION)}
+                activeOpacity={0.75}
+                style={styles.quickBtn}
+              >
+                <View style={[styles.quickIconCircle, { backgroundColor: "#F7EDFF" }]}>
+                  <MaterialIcons name="grading" size={24} color="#5300B7" />
+                </View>
+                <Text style={styles.quickLabel}>Valuation</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => router.push(ROUTES.FACULTY.STUDENT_DIRECTORY)}
+                activeOpacity={0.75}
+                style={styles.quickBtn}
+              >
+                <View style={[styles.quickIconCircle, { backgroundColor: "#E6FAF0" }]}>
+                  <MaterialIcons name="groups" size={24} color="#006C4A" />
+                </View>
+                <Text style={styles.quickLabel}>Students</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => router.push(ROUTES.FACULTY.LEAVE)}
+                activeOpacity={0.75}
+                style={styles.quickBtn}
+              >
+                <View style={[styles.quickIconCircle, { backgroundColor: "#FFF2EB" }]}>
+                  <MaterialIcons name="event-busy" size={24} color="#8F4200" />
+                </View>
+                <Text style={styles.quickLabel}>Apply Leave</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => router.push(ROUTES.FACULTY.BUS_TRACKING)}
+                activeOpacity={0.75}
+                style={styles.quickBtn}
+              >
+                <View style={[styles.quickIconCircle, { backgroundColor: "#F4F3F5" }]}>
+                  <MaterialIcons name="directions-bus" size={24} color="#1A1C1D" />
+                </View>
+                <Text style={styles.quickLabel}>Bus Tracking</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+
+        {/* 7. SYLLABUS PROGRESS (Subject-Wise & Pace Status) */}
+        <View style={styles.sectionContainer}>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionTitle}>Syllabus Progress</Text>
+            <TouchableOpacity onPress={() => router.push(ROUTES.FACULTY.SYLLABUS_TRACKER)} activeOpacity={0.7}>
+              <Text style={styles.sectionLink}>Update Topics →</Text>
+            </TouchableOpacity>
+          </View>
+
+          {syllabusList.length === 0 ? (
+            <View style={styles.emptyPendingCard}>
+              <MaterialIcons name="menu-book" size={28} color="#7B7486" style={{ marginBottom: 6 }} />
+              <Text style={styles.emptyPendingSubtitle}>No syllabus course offerings found.</Text>
+            </View>
+          ) : (
+            syllabusList.map((item) => {
+              const paceColor =
+                item.pace_status === "Ahead"
+                  ? "#006C4A"
+                  : item.pace_status === "On Track"
+                  ? "#5300B7"
+                  : "#BA1A1A";
+              const paceBg =
+                item.pace_status === "Ahead"
+                  ? "#E6FAF0"
+                  : item.pace_status === "On Track"
+                  ? "#F7EDFF"
+                  : "#FFDAD6";
+
+              return (
+                <TouchableOpacity
+                  key={item.course_id}
+                  onPress={() => router.push(ROUTES.FACULTY.SYLLABUS_TRACKER)}
+                  activeOpacity={0.8}
+                  style={styles.syllabusCard}
+                >
+                  <View style={styles.syllabusTopRow}>
+                    <View style={{ flex: 1, marginRight: 8 }}>
+                      <Text style={styles.syllabusCourseCode}>{item.course_code}</Text>
+                      <Text style={styles.syllabusCourseName} numberOfLines={1}>
+                        {item.course_name}
+                      </Text>
+                    </View>
+
+                    <View style={[styles.pacePill, { backgroundColor: paceBg }]}>
+                      <Text style={[styles.pacePillText, { color: paceColor }]}>{item.pace_status}</Text>
+                    </View>
+                  </View>
+
+                  {/* Progress Bar */}
+                  <View style={styles.progressBarTrack}>
+                    <View
+                      style={[
+                        styles.progressBarFill,
+                        { width: `${Math.min(item.coverage_percentage, 100)}%`, backgroundColor: paceColor },
+                      ]}
+                    />
+                  </View>
+
+                  <View style={styles.syllabusBottomRow}>
+                    <Text style={styles.syllabusTopicsText}>
+                      {item.completed_topics} / {item.total_topics} topics completed
+                    </Text>
+                    <Text style={styles.syllabusPercentText}>{item.coverage_percentage}%</Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })
+          )}
+        </View>
       </ScrollView>
 
-      {/* MODAL 1: Manual Attendance Requests Review */}
-      <Modal visible={requestsModalVisible} animationType="slide" transparent={true}>
-        <View className="flex-1 bg-black/50 justify-end">
-          <View className="bg-white rounded-t-3xl max-h-[85%] min-h-[50%] px-6 pt-5 pb-8">
-            <View className="flex-row justify-between items-center mb-4 pb-3 border-b border-slate-100">
-              <View>
-                <Text className="text-[17px] font-extrabold text-slate-800">Manual Override Requests</Text>
-                {manualRequests.length > 0 && (
-                  <TouchableOpacity onPress={toggleSelectAll} activeOpacity={0.7} className="mt-1">
-                    <Text className="text-[#5D1E62] text-xs font-bold">
-                      {selectedIds.length === manualRequests.length ? "Deselect All" : "Select All"}
-                    </Text>
+      {/* Slide-over Sidebar Drawer */}
+      <FacultyDrawer
+        visible={drawerVisible}
+        onClose={() => setDrawerVisible(false)}
+        onOpenDeviceResets={() => setDeviceResetsModalVisible(true)}
+      />
+
+      {/* Device Lock Reset Requests Modal BottomSheet */}
+      <BottomSheet
+        visible={deviceResetsModalVisible}
+        onClose={() => setDeviceResetsModalVisible(false)}
+        title="Device Lock Reset Requests"
+        maxHeight="85%"
+      >
+        <View style={{ paddingVertical: 12 }}>
+          {deviceResetRequests.length === 0 ? (
+            <View style={{ paddingVertical: 30, alignItems: "center" }}>
+              <MaterialIcons name="check-circle" size={32} color="#006C4A" style={{ marginBottom: 6 }} />
+              <Text style={{ fontSize: 14, fontWeight: "600", color: "#1A1C1D" }}>No pending device reset requests</Text>
+            </View>
+          ) : (
+            <>
+              <Text style={{ fontSize: 13, color: "#4A4455", marginBottom: 16 }}>
+                The following students have requested authorization to register biometric login on a replacement smartphone:
+              </Text>
+
+              {deviceResetRequests.map((req) => (
+                <View key={req.id} style={styles.modalResetCard}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <Text style={styles.modalResetName}>{req.full_name || req.student_name || req.student_id}</Text>
+                    <Text style={styles.modalResetId}>{req.student_id}</Text>
+                    <Text style={styles.modalResetReason}>{req.reason || "Device reset requested"}</Text>
+                  </View>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      try {
+                        await facultyApi.approveDeviceReset(req.id, "approve");
+                        Alert.alert("Approved", `Device lock reset approved for ${req.full_name || req.student_id}`);
+                        setDeviceResetRequests((prev) => prev.filter((r) => r.id !== req.id));
+                        setDeviceResetsCount((prev) => Math.max(0, prev - 1));
+                      } catch {
+                        Alert.alert("Error", "Could not approve device reset.");
+                      }
+                    }}
+                    activeOpacity={0.8}
+                    style={styles.modalApproveBtn}
+                  >
+                    <Text style={styles.modalApproveBtnText}>Approve</Text>
                   </TouchableOpacity>
-                )}
-              </View>
-              <TouchableOpacity
-                onPress={() => setRequestsModalVisible(false)}
-                className="bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200"
-              >
-                <Text className="text-slate-600 text-xs font-bold">Close</Text>
-              </TouchableOpacity>
-            </View>
-
-            {loadingRequests ? (
-              <ActivityIndicator size="large" color="#5D1E62" className="my-8" />
-            ) : manualRequests.length === 0 ? (
-              <View className="py-12 items-center justify-center">
-                <Text className="text-slate-500 font-bold text-sm text-center">
-                  All requests resolved. No tickets pending! 🎉
-                </Text>
-              </View>
-            ) : (
-              <>
-                {selectedIds.length > 0 && (
-                  <View className="bg-purple-50 border border-purple-200 rounded-xl p-3 mb-4">
-                    <Text className="text-[#5D1E62] text-xs font-extrabold text-center mb-2">
-                      Bulk Action ({selectedIds.length} selected)
-                    </Text>
-                    <View className="flex-row gap-3">
-                      <TouchableOpacity
-                        onPress={() => handleBulkReview("approve")}
-                        disabled={bulkActionLoading}
-                        className="flex-1 bg-emerald-600 py-2 rounded-lg items-center justify-center"
-                      >
-                        {bulkActionLoading ? (
-                          <ActivityIndicator size="small" color="#FFF" />
-                        ) : (
-                          <Text className="text-white text-xs font-extrabold">Approve Selected ✓</Text>
-                        )}
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => handleBulkReview("reject")}
-                        disabled={bulkActionLoading}
-                        className="flex-1 bg-rose-600 py-2 rounded-lg items-center justify-center"
-                      >
-                        {bulkActionLoading ? (
-                          <ActivityIndicator size="small" color="#FFF" />
-                        ) : (
-                          <Text className="text-white text-xs font-extrabold">Reject Selected ✕</Text>
-                        )}
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-
-                <FlatList
-                  data={manualRequests}
-                  keyExtractor={(item) => item.id.toString()}
-                  renderItem={({ item }) => (
-                    <View className="bg-white rounded-xl p-4 mb-3 border border-slate-100 shadow-sm">
-                      <View className="flex-row items-center mb-2">
-                        <TouchableOpacity
-                          onPress={() => {
-                            setSelectedIds((prev) =>
-                              prev.includes(item.id)
-                                ? prev.filter((id) => id !== item.id)
-                                : [...prev, item.id]
-                            );
-                          }}
-                          activeOpacity={0.7}
-                          className={`w-5 h-5 rounded border-2 justify-center items-center mr-3 ${
-                            selectedIds.includes(item.id)
-                              ? "bg-[#5D1E62] border-[#5D1E62]"
-                              : "border-slate-300"
-                          }`}
-                        >
-                          {selectedIds.includes(item.id) && (
-                            <Feather name="check" size={12} color="#FFF" />
-                          )}
-                        </TouchableOpacity>
-
-                        <View className="flex-1">
-                          <View className="flex-row justify-between items-center">
-                            <Text className="text-slate-800 font-extrabold text-sm">{item.full_name}</Text>
-                            <Text className="text-[#5D1E62] font-bold text-xs">{item.student_id}</Text>
-                          </View>
-                          <Text className="text-slate-500 text-xs italic mt-1">Reason: "{item.reason}"</Text>
-                        </View>
-                      </View>
-
-                      <View className="flex-row gap-3 mt-2">
-                        <TouchableOpacity
-                          onPress={() => handleReviewRequest(item.id, "approve")}
-                          className="flex-1 bg-emerald-600 py-2 rounded-lg items-center justify-center"
-                        >
-                          <Text className="text-white text-xs font-extrabold">Approve ✓</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          onPress={() => handleReviewRequest(item.id, "reject")}
-                          className="flex-1 bg-rose-600 py-2 rounded-lg items-center justify-center"
-                        >
-                          <Text className="text-white text-xs font-extrabold">Reject ✕</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  )}
-                />
-              </>
-            )}
-          </View>
+                </View>
+              ))}
+            </>
+          )}
         </View>
-      </Modal>
-
-      {/* MODAL 2: List Checked In Students */}
-      <Modal visible={studentsModalVisible} animationType="slide" transparent={true}>
-        <View className="flex-1 bg-black/50 justify-end">
-          <View className="bg-white rounded-t-3xl max-h-[85%] min-h-[50%] px-6 pt-5 pb-8">
-            <View className="flex-row justify-between items-center mb-4 pb-3 border-b border-slate-100">
-              <Text className="text-[17px] font-extrabold text-slate-800">Verified Attendance List</Text>
-              <TouchableOpacity
-                onPress={() => setStudentsModalVisible(false)}
-                className="bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200"
-              >
-                <Text className="text-slate-600 text-xs font-bold">Close</Text>
-              </TouchableOpacity>
-            </View>
-
-            {activeLecture && (
-              <FlatList
-                data={sessionStatuses[activeLecture.id]?.marked_students || []}
-                keyExtractor={(item) => item.student_id}
-                ListEmptyComponent={
-                  <View className="py-12 items-center justify-center">
-                    <Text className="text-slate-400 font-semibold text-sm">No students checked in yet.</Text>
-                  </View>
-                }
-                renderItem={({ item }) => (
-                  <View className="flex-row justify-between items-center bg-slate-50 p-3.5 rounded-xl mb-2 border border-slate-100">
-                    <View>
-                      <Text className="text-slate-800 font-bold text-sm">{item.full_name}</Text>
-                      <Text className="text-slate-400 text-xs mt-0.5">{item.student_id}</Text>
-                    </View>
-                    <Text className="text-emerald-600 text-xs font-bold">
-                      {new Date(item.timestamp).toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </Text>
-                  </View>
-                )}
-              />
-            )}
-          </View>
-        </View>
-      </Modal>
-
-      {/* MODAL 3: Biometric Device Reset Requests (HOD Console) */}
-      <Modal visible={deviceResetsModalVisible} animationType="slide" transparent={true}>
-        <View className="flex-1 bg-black/50 justify-end">
-          <View className="bg-white rounded-t-3xl max-h-[85%] min-h-[50%] px-6 pt-5 pb-8">
-            <View className="flex-row justify-between items-center mb-4 pb-3 border-b border-slate-100">
-              <Text className="text-[17px] font-extrabold text-slate-800">Biometric Reset Tickets</Text>
-              <TouchableOpacity
-                onPress={() => setDeviceResetsModalVisible(false)}
-                className="bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200"
-              >
-                <Text className="text-slate-600 text-xs font-bold">Close</Text>
-              </TouchableOpacity>
-            </View>
-
-            {loadingDeviceResets ? (
-              <ActivityIndicator size="large" color="#5D1E62" className="my-8" />
-            ) : deviceResets.length === 0 ? (
-              <View className="py-12 items-center justify-center">
-                <Text className="text-slate-400 font-semibold text-sm text-center">
-                  No biometric reset requests pending review.
-                </Text>
-              </View>
-            ) : (
-              <FlatList
-                data={deviceResets}
-                keyExtractor={(item) => item.id.toString()}
-                renderItem={({ item }) => (
-                  <View className="bg-white rounded-xl p-4 mb-3 border border-slate-100 shadow-sm">
-                    <View className="flex-row justify-between items-center mb-1">
-                      <Text className="text-slate-800 font-extrabold text-sm">{item.full_name}</Text>
-                      <Text className="text-[#5D1E62] font-bold text-xs">{item.student_id}</Text>
-                    </View>
-                    <Text className="text-slate-500 text-xs italic mb-1">Reason: "{item.reason}"</Text>
-                    <Text className="text-slate-400 text-[11px] mb-3">
-                      Requested: {new Date(item.requested_at).toLocaleDateString()} at{" "}
-                      {new Date(item.requested_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </Text>
-
-                    <View className="flex-row gap-3">
-                      <TouchableOpacity
-                        onPress={() => handleReviewDeviceReset(item.id, "approve")}
-                        className="flex-1 bg-emerald-600 py-2 rounded-lg items-center justify-center"
-                      >
-                        <Text className="text-white text-xs font-extrabold">Approve Reset ✓</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => handleReviewDeviceReset(item.id, "reject")}
-                        className="flex-1 bg-rose-600 py-2 rounded-lg items-center justify-center"
-                      >
-                        <Text className="text-white text-xs font-extrabold">Reject ✕</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-              />
-            )}
-          </View>
-        </View>
-      </Modal>
+      </BottomSheet>
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: "#FAF9FB",
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    backgroundColor: "#FAF9FB",
+  },
+  headerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 12,
+  },
+  avatarButton: {
+    marginRight: 12,
+  },
+  avatarPhoto: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: "#DAC5FF",
+    backgroundColor: "#F7EDFF",
+  },
+  avatarInitialsContainer: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: "#DAC5FF",
+    backgroundColor: "#F7EDFF",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  avatarInitialsText: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#5300B7",
+  },
+  headerTitleContainer: {
+    flex: 1,
+  },
+  headerRight: {
+    position: "relative",
+  },
+  iconButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 10,
+  },
+  profTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    letterSpacing: -0.2,
+  },
+  profSubtitle: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#7B7486",
+    marginTop: 2,
+  },
+  badge: {
+    position: "absolute",
+    top: -2,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#BA1A1A",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 4,
+  },
+  badgeText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  scrollView: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 32,
+  },
+  errorBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#FFDAD6",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 10,
+    marginBottom: 14,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
+    color: "#BA1A1A",
+    fontWeight: "500",
+  },
+  retryBtn: {
+    backgroundColor: "#BA1A1A",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  retryBtnText: {
+    color: "#FFFFFF",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  atAGlanceSection: {
+    marginBottom: 20,
+  },
+  glanceHeaderTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#7B7486",
+    textTransform: "uppercase",
+    letterSpacing: 0.5,
+    marginBottom: 10,
+  },
+  metricsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  metricCard: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 14,
+    padding: 12,
+    height: 78,
+    justifyContent: "space-between",
+  },
+  metricLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#7B7486",
+  },
+  metricValueRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 4,
+  },
+  metricValueDark: {
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  metricValueAmber: {
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#8F4200",
+  },
+  metricValueGreen: {
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#006C4A",
+  },
+  metricUnit: {
+    fontSize: 10,
+    fontWeight: "500",
+    color: "#7B7486",
+  },
+  sectionContainer: {
+    marginBottom: 22,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    letterSpacing: -0.3,
+  },
+  sectionLink: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#5300B7",
+  },
+  livePulseContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F7EDFF",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    gap: 5,
+  },
+  livePulseDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "#5300B7",
+  },
+  livePulseText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#5300B7",
+  },
+  heroCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1.5,
+    borderColor: "#5300B7",
+    borderRadius: 16,
+    padding: 16,
+    shadowColor: "#0F172A",
+    shadowOffset: { width: 2, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 4,
+  },
+  cardHeaderLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  heroPill: {
+    backgroundColor: "#F7EDFF",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginRight: 8,
+  },
+  heroPillText: {
+    color: "#5300B7",
+    fontSize: 12,
+    fontWeight: "700",
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  heroTime: {
+    color: "#7B7486",
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  pendingPill: {
+    backgroundColor: "#FFF2EB",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  pendingPillText: {
+    color: "#8F4200",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  activePill: {
+    backgroundColor: "#F7EDFF",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  activePillText: {
+    color: "#5300B7",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  markedPill: {
+    backgroundColor: "#E6FAF0",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  markedPillText: {
+    color: "#006C4A",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  substitutePill: {
+    backgroundColor: "#FFF2EB",
+    borderWidth: 1,
+    borderColor: "#FFC19E",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  substitutePillText: {
+    color: "#8F4200",
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  heroTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    marginTop: 6,
+    marginBottom: 4,
+  },
+  heroMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  heroRoom: {
+    fontSize: 12,
+    fontWeight: "400",
+    color: "#7B7486",
+  },
+  metaDivider: {
+    fontSize: 12,
+    color: "#CCC3D7",
+    marginHorizontal: 6,
+  },
+  heroSection: {
+    fontSize: 12,
+    fontWeight: "500",
+    color: "#4A4455",
+  },
+  codeBox: {
+    backgroundColor: "#F4F3F5",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+    marginBottom: 14,
+  },
+  codeBoxTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#1A1C1D",
+  },
+  codeBoxSubtitle: {
+    fontSize: 11,
+    fontWeight: "400",
+    color: "#7B7486",
+    marginTop: 2,
+  },
+  codeValueRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    width: "100%",
+  },
+  codeBadgePill: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#DDD6FE",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  codeReloadBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: "#5300B7",
+    alignItems: "center",
+    justifyContent: "center",
+    flexShrink: 0,
+  },
+  btnGpsLive: {
+    backgroundColor: "#006C4A",
+  },
+  codeBoxValue: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#5300B7",
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    letterSpacing: 3,
+    textAlign: "center",
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  btnPrimary: {
+    flex: 2,
+    backgroundColor: "#5300B7",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnPrimaryText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  btnSecondary: {
+    flex: 1.2,
+    backgroundColor: "#F7EDFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnSecondaryText: {
+    color: "#3F008D",
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  btnTertiary: {
+    width: 42,
+    backgroundColor: "#F4F3F5",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  scheduleCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
+  cardPill: {
+    backgroundColor: "#F4F3F5",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 4,
+    marginRight: 8,
+  },
+  cardPillText: {
+    color: "#4A4455",
+    fontSize: 12,
+    fontWeight: "700",
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  cardTime: {
+    color: "#7B7486",
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  cardTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  cardFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  locationWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 8,
+  },
+  cardSubtitle: {
+    fontSize: 12,
+    fontWeight: "400",
+    color: "#7B7486",
+  },
+  cardMetaSec: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#4A4455",
+  },
+  pendingBadge: {
+    backgroundColor: "#FFDAD6",
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  pendingBadgeText: {
+    color: "#BA1A1A",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  emptyPendingCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 14,
+    padding: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyPendingTitle: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#006C4A",
+    marginBottom: 4,
+  },
+  emptyPendingSubtitle: {
+    fontSize: 12,
+    color: "#7B7486",
+    textAlign: "center",
+  },
+  pendingListContainer: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 14,
+    overflow: "hidden",
+  },
+  pendingItemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#EEEDEF",
+  },
+  pendingIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 12,
+  },
+  pendingTextCol: {
+    flex: 1,
+    marginRight: 8,
+  },
+  pendingItemTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  pendingItemUnit: {
+    fontSize: 11,
+    color: "#7B7486",
+    marginTop: 2,
+  },
+  pendingRightWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  pendingCountPill: {
+    backgroundColor: "#F4F3F5",
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  pendingCountPillText: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  quickGrid: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+  },
+  quickBtn: {
+    alignItems: "center",
+    flex: 1,
+  },
+  quickIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  quickLabel: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#1A1C1D",
+    textAlign: "center",
+  },
+  syllabusCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
+  syllabusTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+  syllabusCourseCode: {
+    fontSize: 11,
+    fontWeight: "700",
+    color: "#5300B7",
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  syllabusCourseName: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    marginTop: 2,
+  },
+  pacePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  pacePillText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  progressBarTrack: {
+    height: 7,
+    backgroundColor: "#EEEDEF",
+    borderRadius: 3.5,
+    overflow: "hidden",
+    marginBottom: 8,
+  },
+  progressBarFill: {
+    height: "100%",
+    borderRadius: 3.5,
+  },
+  syllabusBottomRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  syllabusTopicsText: {
+    fontSize: 11.5,
+    color: "#7B7486",
+    fontWeight: "500",
+  },
+  syllabusPercentText: {
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  modalResetCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: "#F4F3F5",
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 10,
+  },
+  modalResetName: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  modalResetId: {
+    fontSize: 12,
+    fontWeight: "600",
+    color: "#5300B7",
+    marginVertical: 2,
+  },
+  modalResetReason: {
+    fontSize: 11,
+    color: "#7B7486",
+  },
+  modalApproveBtn: {
+    backgroundColor: "#5300B7",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  modalApproveBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  facePromptBanner: {
+    backgroundColor: "#F5F3FF",
+    borderWidth: 1,
+    borderColor: "#DDD6FE",
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  facePromptIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: "#E9D5FF",
+  },
+  facePromptTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#3F008D",
+  },
+  facePromptSubtitle: {
+    fontSize: 11.5,
+    color: "#5B21B6",
+    marginTop: 2,
+  },
+  facePromptBtn: {
+    backgroundColor: "#5300B7",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  facePromptBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  selfAttendanceCard: {
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  selfAttendanceIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: "#F5F3FF",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  selfAttendanceTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+    color: "#0F172A",
+  },
+  selfAttendanceSub: {
+    fontSize: 11.5,
+    color: "#64748B",
+    marginTop: 2,
+  },
+  selfAttendanceBtn: {
+    backgroundColor: "#5300B7",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  selfAttendanceBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+});
 
 export default LecturerDashboardScreen;

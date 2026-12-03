@@ -1,5 +1,6 @@
-import { ProfileScreen } from "@/features/profile/screens/StudentProfileScreen";
+import React from "react";
+import { DriverProfileScreen } from "@/features/profile/screens/DriverProfileScreen";
 
 export default function DriverProfileRoute() {
-  return <ProfileScreen />;
+  return <DriverProfileScreen />;
 }

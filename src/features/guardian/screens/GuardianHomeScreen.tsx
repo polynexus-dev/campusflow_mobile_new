@@ -1,16 +1,18 @@
 import React, { useCallback, useState } from "react";
 import {
-  View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl, Modal, TextInput, Alert, Image,
+  View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl, TextInput, Alert, Image,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { parentApi, ChildSummary } from "../api/parentApi";
+import { parentApi } from "../api/parentApi";
+import type { ChildSummary } from "../types";
 import { useAuthStore } from "@store/authStore";
 import { ROUTES } from "@/constants/route";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, BadgeTone, errorMessage } from "@/shared/ui/listStyles";
 import { useCaptcha, CaptchaCancelled } from "@/shared/captcha/useCaptcha";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 const ATTENDANCE_TONE: Record<string, BadgeTone> = { Present: "green", Absent: "red", Leave: "amber" };
 
@@ -157,7 +159,10 @@ export const GuardianHomeScreen: React.FC = () => {
       showHeader
       style={s.container}
       right={
-        <View style={{ flexDirection: "row", gap: 16 }}>
+        <View style={{ flexDirection: "row", gap: 16, alignItems: "center" }}>
+          <TouchableOpacity onPress={() => router.push(ROUTES.APP.GUARDIAN_PROFILE)} hitSlop={10}>
+            <Ionicons name="person-outline" size={22} color={COLORS.primary} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => router.push("/(guardian)/notifications")} hitSlop={10}>
             <Ionicons name="notifications-outline" size={22} color={COLORS.primary} />
           </TouchableOpacity>
@@ -195,57 +200,62 @@ export const GuardianHomeScreen: React.FC = () => {
         />
       )}
 
-      <Modal visible={linkOpen} transparent animationType="slide" onRequestClose={() => { setLinkOpen(false); setRequestMode(false); }}>
-        <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" }}>
-          <View style={{ backgroundColor: "#FFFFFF", borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, gap: 12 }}>
-            <Text style={[s.title, { flex: 0, fontSize: 17 }]}>{requestMode ? "Ask the college to link you" : "Link a child"}</Text>
-            <TextInput
-              placeholder="Student ID (e.g. STU001)"
-              placeholderTextColor={COLORS.textMuted}
-              value={studentId}
-              onChangeText={setStudentId}
-              autoCapitalize="characters"
-              style={{ borderWidth: 1, borderColor: "#E2E8F0", borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: "#0F172A" }}
-            />
-            {requestMode ? (
-              <>
-                <TextInput placeholder="Your phone number" placeholderTextColor={COLORS.textMuted}
-                  value={phone} onChangeText={setPhone} keyboardType="phone-pad" style={inputStyle} />
-                <TextInput placeholder="Relationship (e.g. Mother)" placeholderTextColor={COLORS.textMuted}
-                  value={relationship} onChangeText={setRelationship} style={inputStyle} />
-                <Text style={s.meta}>The college will check your details and may ask you to visit with an ID.</Text>
-              </>
-            ) : (
-              <>
-                <TextInput
-                  placeholder="Date of birth (YYYY-MM-DD) or admission no."
-                  placeholderTextColor={COLORS.textMuted}
-                  value={verificationKey}
-                  onChangeText={setVerificationKey}
-                  style={inputStyle}
-                />
-                <TouchableOpacity onPress={() => setRequestMode(true)}>
-                  <Text style={[s.meta, { color: COLORS.primary, textDecorationLine: "underline" }]}>
-                    Don't have these? Ask the college to link you instead.
-                  </Text>
-                </TouchableOpacity>
-              </>
-            )}
-            <View style={{ flexDirection: "row", gap: 12, marginTop: 4 }}>
-              <TouchableOpacity
-                onPress={() => (requestMode ? setRequestMode(false) : setLinkOpen(false))}
-                style={[s.tabButton, { backgroundColor: "#E2E8F0" }]}
-              >
-                <Text style={s.tabText}>{requestMode ? "Back" : "Cancel"}</Text>
+      <BottomSheet
+        visible={linkOpen}
+        onClose={() => {
+          setLinkOpen(false);
+          setRequestMode(false);
+        }}
+        title={requestMode ? "Ask the college to link you" : "Link a child"}
+        maxHeight="80%"
+      >
+        <View style={{ gap: 12, paddingBottom: 10 }}>
+          <TextInput
+            placeholder="Student ID (e.g. STU001)"
+            placeholderTextColor={COLORS.textMuted}
+            value={studentId}
+            onChangeText={setStudentId}
+            autoCapitalize="characters"
+            style={{ borderWidth: 1.5, borderColor: "#E2E8F0", borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, color: "#0F172A", backgroundColor: "#F8FAFC" }}
+          />
+          {requestMode ? (
+            <>
+              <TextInput placeholder="Your phone number" placeholderTextColor={COLORS.textMuted}
+                value={phone} onChangeText={setPhone} keyboardType="phone-pad" style={inputStyle} />
+              <TextInput placeholder="Relationship (e.g. Mother)" placeholderTextColor={COLORS.textMuted}
+                value={relationship} onChangeText={setRelationship} style={inputStyle} />
+              <Text style={s.meta}>The college will check your details and may ask you to visit with an ID.</Text>
+            </>
+          ) : (
+            <>
+              <TextInput
+                placeholder="Date of birth (YYYY-MM-DD) or admission no."
+                placeholderTextColor={COLORS.textMuted}
+                value={verificationKey}
+                onChangeText={setVerificationKey}
+                style={inputStyle}
+              />
+              <TouchableOpacity onPress={() => setRequestMode(true)}>
+                <Text style={[s.meta, { color: COLORS.primary, textDecorationLine: "underline" }]}>
+                  Don't have these? Ask the college to link you instead.
+                </Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={requestMode ? submitRequest : submitLink} disabled={linking} style={[s.tabButton, s.activeTabButton]}>
-                {linking ? <ActivityIndicator color="#FFFFFF" /> : <Text style={[s.tabText, s.activeTabText]}>{requestMode ? "Send" : "Link"}</Text>}
-              </TouchableOpacity>
-            </View>
+            </>
+          )}
+          <View style={{ flexDirection: "row", gap: 12, marginTop: 4 }}>
+            <TouchableOpacity
+              onPress={() => (requestMode ? setRequestMode(false) : setLinkOpen(false))}
+              style={[s.tabButton, { backgroundColor: "#E2E8F0" }]}
+            >
+              <Text style={s.tabText}>{requestMode ? "Back" : "Cancel"}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={requestMode ? submitRequest : submitLink} disabled={linking} style={[s.tabButton, s.activeTabButton]}>
+              {linking ? <ActivityIndicator color="#FFFFFF" /> : <Text style={[s.tabText, s.activeTabText]}>{requestMode ? "Send" : "Link"}</Text>}
+            </TouchableOpacity>
           </View>
-          {captchaView}
         </View>
-      </Modal>
+        {captchaView}
+      </BottomSheet>
     </ScreenWrapper>
   );
 };

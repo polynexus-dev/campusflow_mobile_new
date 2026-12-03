@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { COLORS } from "@/shared/theme/colors";
 import { TONE_COLORS } from "./StateView";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -18,14 +19,14 @@ export const Sheet = ({
   dismissable?: boolean;
   children: React.ReactNode;
 }) => (
-  <Modal visible={visible} transparent animationType="slide" onRequestClose={() => dismissable && onClose?.()}>
-    <Pressable style={styles.backdrop} onPress={() => dismissable && onClose?.()}>
-      <Pressable style={styles.sheet} onPress={() => {}} accessibilityViewIsModal>
-        <View style={styles.handle} />
-        {children}
-      </Pressable>
-    </Pressable>
-  </Modal>
+  <BottomSheet
+    visible={visible}
+    onClose={() => dismissable && onClose?.()}
+    dismissable={dismissable}
+    showCloseButton={false}
+  >
+    {children}
+  </BottomSheet>
 );
 
 const Header = ({ icon, tone, title, body }: { icon: IconName; tone: keyof typeof TONE_COLORS; title: string; body?: string }) => (

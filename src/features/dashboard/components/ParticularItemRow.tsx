@@ -27,7 +27,7 @@ export const ParticularItemRow: React.FC<ParticularItemRowProps> = ({
     >
       <View className="flex-row items-center flex-1 mr-4">
         <View className="w-10 h-10 bg-purple-50 border border-purple-100 rounded-lg justify-center items-center mr-4 shrink-0">
-          <Feather name={iconName} size={18} color="#5D1E62" />
+          <Feather name={iconName} size={18} color="#5300B7" />
         </View>
         <View className="flex-1">
           <Text className="text-slate-800 text-[14px] font-bold" numberOfLines={1}>

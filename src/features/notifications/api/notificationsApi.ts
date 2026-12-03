@@ -1,14 +1,5 @@
 import httpClient from "@services/api/httpClient";
-
-export interface AppNotification {
-  id: number;
-  title: string;
-  body: string;
-  category: string;
-  data: Record<string, unknown>;
-  is_read: boolean;
-  created_at: string;
-}
+import type { AppNotification } from "../types";
 
 export const notificationsApi = {
   list: async (params?: { unread?: boolean; limit?: number }): Promise<AppNotification[]> => {

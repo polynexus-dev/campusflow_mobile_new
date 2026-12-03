@@ -1,53 +1,55 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { COLORS } from "@/shared/theme/colors";
+import { Platform } from "react-native";
+import { AnimatedTabBarButton } from "@/shared/ui/AnimatedTabBarButton";
 
 export default function StudentTabsLayout() {
   const insets = useSafeAreaInsets();
+
+  const activeColor = "#5300B7";
+  const inactiveColor = "#4A4455";
+  const borderColor = "#E3E2E4";
+  const backgroundColor = "#FFFFFF";
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarActiveTintColor: activeColor,
+        tabBarInactiveTintColor: inactiveColor,
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
-          position: "absolute",
-          left: 12,
-          right: 12,
-          bottom: insets.bottom > 0 ? insets.bottom : 12,
-          height: 65,
-          paddingTop: 8,
-          paddingBottom: 12,
-          borderRadius: 20,
-          borderTopWidth: 0,
-          elevation: 8,
-          shadowColor: "#000",
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.1,
-          shadowRadius: 10,
+          backgroundColor,
+          borderTopWidth: 1,
+          borderTopColor: borderColor,
+          height: Platform.OS === "ios" ? 54 + insets.bottom : 60,
+          paddingTop: 6,
+          paddingBottom: Platform.OS === "ios" ? insets.bottom : 8,
+          elevation: 0,
+          shadowOpacity: 0,
+          overflow: "hidden",
         },
         tabBarLabelStyle: {
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: "600",
+          marginTop: 2,
         },
         tabBarItemStyle: {
           justifyContent: "center",
           alignItems: "center",
         },
+        tabBarButton: (props) => <AnimatedTabBarButton {...props} />,
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
           title: "Home",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? "home" : "home-outline"}
-              size={22}
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons
+              name="home"
+              size={24}
               color={color}
             />
           ),
@@ -57,10 +59,36 @@ export default function StudentTabsLayout() {
         name="timetable"
         options={{
           title: "Timetable",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? "calendar" : "calendar-outline"}
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons
+              name="calendar-month"
               size={22}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="attendance"
+        options={{
+          title: "Attendance",
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons
+              name="fact-check"
+              size={22}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="academics"
+        options={{
+          title: "Academics",
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons
+              name="school"
+              size={24}
               color={color}
             />
           ),
@@ -69,27 +97,13 @@ export default function StudentTabsLayout() {
       <Tabs.Screen
         name="assignments"
         options={{
-          title: "Assignments",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? "document-text" : "document-text-outline"}
-              size={22}
-              color={color}
-            />
-          ),
+          href: null,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profile",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons
-              name={focused ? "person" : "person-outline"}
-              size={22}
-              color={color}
-            />
-          ),
+          href: null,
         }}
       />
     </Tabs>

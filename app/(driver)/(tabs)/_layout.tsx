@@ -1,8 +1,8 @@
 import React from "react";
 import { Tabs } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { MaterialIcons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { COLORS } from "@/shared/theme/colors";
+import { AnimatedTabBarButton } from "@/shared/ui/AnimatedTabBarButton";
 
 export default function DriverTabsLayout() {
   const insets = useSafeAreaInsets();
@@ -11,50 +11,48 @@ export default function DriverTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: COLORS.primary,
-        tabBarInactiveTintColor: COLORS.textSecondary,
+        tabBarActiveTintColor: "#5300B7",
+        tabBarInactiveTintColor: "#4A4455",
         tabBarStyle: {
-          backgroundColor: COLORS.surface,
-          position: "absolute",
-          left: 12,
-          right: 12,
-          bottom: insets.bottom > 0 ? insets.bottom : 12,
-          height: 65,
-          paddingTop: 8,
-          paddingBottom: 12,
-          borderRadius: 20,
-          borderTopWidth: 0,
-          elevation: 8,
-          shadowColor: "#000",
-          shadowOffset: { width: 0, height: 4 },
-          shadowOpacity: 0.1,
-          shadowRadius: 10,
+          backgroundColor: "#FFFFFF",
+          borderTopWidth: 1,
+          borderTopColor: "#ECEAEF",
+          height: 60 + (insets.bottom > 0 ? insets.bottom : 8),
+          paddingTop: 6,
+          paddingBottom: insets.bottom > 0 ? insets.bottom : 10,
+          overflow: "hidden",
         },
         tabBarLabelStyle: {
-          fontSize: 10,
+          fontSize: 11,
           fontWeight: "600",
         },
-        tabBarItemStyle: {
-          justifyContent: "center",
-          alignItems: "center",
-        },
+        tabBarButton: (props) => <AnimatedTabBarButton {...props} />,
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
-          title: "Home",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "home" : "home-outline"} size={22} color={color} />
+          title: "Trip",
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons name="directions-bus" size={22} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="scan"
+        options={{
+          title: "Scan",
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons name="qr-code-scanner" size={22} color={color} />
           ),
         }}
       />
       <Tabs.Screen
         name="passengers"
         options={{
-          title: "Passengers",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "people" : "people-outline"} size={22} color={color} />
+          title: "Roster",
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons name="groups" size={22} color={color} />
           ),
         }}
       />
@@ -62,8 +60,8 @@ export default function DriverTabsLayout() {
         name="profile"
         options={{
           title: "Profile",
-          tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? "person" : "person-outline"} size={22} color={color} />
+          tabBarIcon: ({ color }) => (
+            <MaterialIcons name="person-outline" size={22} color={color} />
           ),
         }}
       />

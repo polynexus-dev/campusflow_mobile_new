@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { StyleSheet, View, Text, ScrollView, Alert, KeyboardAvoidingView, Platform, TextInput, TouchableOpacity, Image, Modal } from "react-native";
+import { StyleSheet, View, Text, ScrollView, Alert, KeyboardAvoidingView, Platform, TextInput, TouchableOpacity, Image } from "react-native";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { COLORS } from "@/shared/theme/colors";
@@ -11,6 +11,7 @@ import { Feather } from "@expo/vector-icons";
 import { useCaptcha, CaptchaCancelled } from "@/shared/captcha/useCaptcha";
 import { useUiStatusStore } from "@store/uiStatusStore";
 import { InlineBanner } from "@/shared/ui/states/Feedback";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 interface CustomInputProps {
   label?: string;
@@ -247,30 +248,15 @@ export const LoginScreen: React.FC = () => {
         </View>
       </ScrollView>
 
-      {/* Forgot Password Modal (DPDP Compliance & Recovery) */}
-      <Modal
+      {/* Forgot Password BottomSheet */}
+      <BottomSheet
         visible={showForgot}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setShowForgot(false)}
+        onClose={() => setShowForgot(false)}
+        title="Reset Password"
+        maxHeight="85%"
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={styles.modalOverlay}
-        >
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Reset Password</Text>
-              <TouchableOpacity
-                onPress={() => setShowForgot(false)}
-                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              >
-                <Feather name="x" size={22} color={COLORS.text} />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
-              {forgotStep === 1 && (
+        <ScrollView contentContainerStyle={styles.modalScroll} keyboardShouldPersistTaps="handled">
+          {forgotStep === 1 && (
                 <View>
                   <Text style={styles.modalDescription}>
                     Enter your registered college email. We will send you a 6-digit verification code.
@@ -407,9 +393,7 @@ export const LoginScreen: React.FC = () => {
                 </View>
               )}
             </ScrollView>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      </BottomSheet>
       {captchaView}
     </KeyboardAvoidingView>
   );

@@ -11,6 +11,7 @@ interface UserProfile {
   consent_given?: boolean;
   tenant_name?: string;
   tenant_logo?: string | null;
+  department?: string;
   // "Additional charge" — set only when the backend has assigned this user
   // (typically a Support Staff employee) as the driver/conductor of an
   // active BusRoute. Independent of `role`, since drivers/conductors are
@@ -18,10 +19,19 @@ interface UserProfile {
   is_bus_driver?: boolean;
   is_bus_conductor?: boolean;
   bus_route_id?: number | null;
+  is_face_registered?: boolean;
   student_profile?: {
     student_id: string;
     is_face_registered: boolean;
     locked_device_id: string | null;
+    roll_number?: string;
+    department_name?: string;
+    current_semester_year?: string | number;
+    attendance_percentage?: number | string;
+    cgpa?: number | string;
+    total_credits?: number | string;
+    section?: string;
+    program?: string;
   };
 }
 
@@ -120,13 +130,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   updateFaceRegisteredStatus: (status) => {
     const currentUser = get().user;
-    if (currentUser && currentUser.student_profile) {
-      const updatedUser = {
+    if (currentUser) {
+      const updatedUser: UserProfile = {
         ...currentUser,
-        student_profile: {
-          ...currentUser.student_profile,
-          is_face_registered: status,
-        },
+        is_face_registered: status,
+        ...(currentUser.student_profile
+          ? {
+              student_profile: {
+                ...currentUser.student_profile,
+                is_face_registered: status,
+              },
+            }
+          : {}),
       };
       storage.setItem("cf_user", JSON.stringify(updatedUser));
       set({ user: updatedUser });

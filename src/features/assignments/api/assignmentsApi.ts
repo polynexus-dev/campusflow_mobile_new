@@ -1,4 +1,5 @@
 import httpClient from "@services/api/httpClient";
+import type { AssignmentAttachment } from "../types";
 
 export const assignmentsApi = {
   getAssignments: async () => {
@@ -19,7 +20,7 @@ export const assignmentsApi = {
   submitAssignment: async (
     assignmentId: number | string,
     textSubmission: string,
-    fileInfo?: { uri: string; name: string; type: string }
+    fileInfo?: AssignmentAttachment
   ) => {
     const formData = new FormData();
     if (textSubmission) {

@@ -1,4 +1,5 @@
 import httpClient from "@services/api/httpClient";
+import type { CreateAnnouncementPayload } from "../types";
 
 export const announcementsApi = {
   getAnnouncements: async () => {
@@ -6,13 +7,8 @@ export const announcementsApi = {
     return response.data;
   },
 
-  createAnnouncement: async (data: {
-    title: string;
-    description: string;
-    category: string;
-    target_audience?: string;
-  }) => {
+  createAnnouncement: async (data: CreateAnnouncementPayload) => {
     const response = await httpClient.post("/announcements/", data);
     return response.data;
-  }
+  },
 };

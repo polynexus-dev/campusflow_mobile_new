@@ -1,6 +1,6 @@
 import React from "react";
-import { ProfileScreen } from "@/features/profile/screens/StudentProfileScreen";
+import { StudentProfileScreen } from "@/features/profile/screens/StudentProfileScreen";
 
-export default function ProfileRoute() {
-  return <ProfileScreen />;
+export default function StudentProfileRoute() {
+  return <StudentProfileScreen />;
 }

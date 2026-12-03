@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, ActivityIndicator, ScrollView, RefreshControl } from "react-native";
-import { academicsApi, Transcript } from "../api/academicsApi";
+import { academicsApi } from "../api/academicsApi";
+import type { Transcript } from "../types";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, errorMessage } from "@/shared/ui/listStyles";

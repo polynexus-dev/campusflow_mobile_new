@@ -1,4 +1,5 @@
-import { ConductorScreen, StudentBusScreen } from "@/features/bus";
+import { ConductorScreen } from "@/features/bus";
+import { PassengerLiveMapScreen } from "@/features/map";
 import { useAuthStore } from "@store/authStore";
 import { hasBusConductorAccess } from "@/utils/busAccess";
 
@@ -11,5 +12,5 @@ export default function BusTrackingRoute() {
     return <ConductorScreen />;
   }
 
-  return <StudentBusScreen />;
+  return <PassengerLiveMapScreen />;
 }

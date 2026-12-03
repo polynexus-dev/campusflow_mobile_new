@@ -9,7 +9,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
   RefreshControl,
 } from "react-native";
 import { useRouter } from "expo-router";
@@ -21,6 +20,7 @@ import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { EmptyState, ErrorState, NoResultsState } from "@/shared/ui/states/StateView";
 import { SkeletonList } from "@/shared/ui/states/Feedback";
 import { getErrorMessage } from "@/errors/errorHandler";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 export const AnnouncementsScreen: React.FC = () => {
   const router = useRouter();
@@ -275,113 +275,109 @@ export const AnnouncementsScreen: React.FC = () => {
         />
       )}
 
-      {/* Compose Announcement Modal */}
-      <Modal visible={createModalVisible} animationType="slide" transparent={true}>
-        <View style={styles.modalBg}>
-          <View style={styles.modalContent}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Publish Announcement</Text>
-              <TouchableOpacity onPress={() => setCreateModalVisible(false)} style={styles.closeBtn}>
-                <Text style={styles.closeBtnText}>Cancel</Text>
-              </TouchableOpacity>
-            </View>
+      {/* Compose Announcement BottomSheet */}
+      <BottomSheet
+        visible={createModalVisible}
+        onClose={() => setCreateModalVisible(false)}
+        title="Publish Announcement"
+        maxHeight="90%"
+      >
+        <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false}>
+          <Text style={styles.formLabel}>Title</Text>
+          <TextInput
+            style={styles.textInput}
+            placeholder="Enter notice title..."
+            placeholderTextColor={COLORS.textMuted}
+            value={title}
+            onChangeText={setTitle}
+          />
 
-            <ScrollView style={{ maxHeight: "85%" }}>
-              <Text style={styles.formLabel}>Title</Text>
-              <TextInput
-                style={styles.textInput}
-                placeholder="Enter notice title..."
-                placeholderTextColor={COLORS.textMuted}
-                value={title}
-                onChangeText={setTitle}
-              />
+          <Text style={styles.formLabel}>Details / Body</Text>
+          <TextInput
+            style={[styles.textInput, styles.textArea]}
+            placeholder="Compose the announcement details..."
+            placeholderTextColor={COLORS.textMuted}
+            multiline={true}
+            numberOfLines={5}
+            value={description}
+            onChangeText={setDescription}
+          />
 
-              <Text style={styles.formLabel}>Details / Body</Text>
-              <TextInput
-                style={[styles.textInput, styles.textArea]}
-                placeholder="Compose the announcement details..."
-                placeholderTextColor={COLORS.textMuted}
-                multiline={true}
-                numberOfLines={6}
-                value={description}
-                onChangeText={setDescription}
-              />
+          <Text style={styles.formLabel}>Category</Text>
+          <TouchableOpacity
+            style={styles.dropdownTrigger}
+            onPress={() => setCategoryModalVisible(true)}
+          >
+            <Text style={styles.dropdownText}>{category}</Text>
+            <Text style={styles.dropdownArrow}>▼</Text>
+          </TouchableOpacity>
 
-              <Text style={styles.formLabel}>Category</Text>
-              <TouchableOpacity
-                style={styles.dropdownTrigger}
-                onPress={() => setCategoryModalVisible(true)}
-              >
-                <Text style={styles.dropdownText}>{category}</Text>
-                <Text style={styles.dropdownArrow}>▼</Text>
-              </TouchableOpacity>
+          <Text style={styles.formLabel}>Target Audience</Text>
+          <TouchableOpacity
+            style={styles.dropdownTrigger}
+            onPress={() => setAudienceModalVisible(true)}
+          >
+            <Text style={styles.dropdownText}>{targetAudience}</Text>
+            <Text style={styles.dropdownArrow}>▼</Text>
+          </TouchableOpacity>
 
-              <Text style={styles.formLabel}>Target Audience</Text>
-              <TouchableOpacity
-                style={styles.dropdownTrigger}
-                onPress={() => setAudienceModalVisible(true)}
-              >
-                <Text style={styles.dropdownText}>{targetAudience}</Text>
-                <Text style={styles.dropdownArrow}>▼</Text>
-              </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.submitButton, actionLoading && styles.btnDisabled]}
+            onPress={handleCreateAnnouncement}
+            disabled={actionLoading}
+          >
+            {actionLoading ? (
+              <ActivityIndicator color="#FFF" />
+            ) : (
+              <Text style={styles.submitBtnText}>Publish Notice</Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+      </BottomSheet>
 
-              <TouchableOpacity
-                style={[styles.submitButton, actionLoading && styles.btnDisabled]}
-                onPress={handleCreateAnnouncement}
-                disabled={actionLoading}
-              >
-                {actionLoading ? (
-                  <ActivityIndicator color="#FFF" />
-                ) : (
-                  <Text style={styles.submitBtnText}>Publish Notice</Text>
-                )}
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
+      {/* Category Dropdown BottomSheet */}
+      <BottomSheet
+        visible={categoryModalVisible}
+        onClose={() => setCategoryModalVisible(false)}
+        title="Select Category"
+      >
+        <View style={{ paddingBottom: 10 }}>
+          {CATEGORIES.map((cat) => (
+            <TouchableOpacity
+              key={cat}
+              style={[styles.dropdownItem, category === cat && { backgroundColor: "rgba(74, 21, 75, 0.08)", borderRadius: 10 }]}
+              onPress={() => {
+                setCategory(cat);
+                setCategoryModalVisible(false);
+              }}
+            >
+              <Text style={[styles.dropdownItemText, category === cat && { color: COLORS.primary, fontWeight: "800" }]}>{cat}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
-      </Modal>
+      </BottomSheet>
 
-      {/* Category Dropdown Modal */}
-      <Modal visible={categoryModalVisible} animationType="fade" transparent={true}>
-        <View style={styles.dropdownModalBg}>
-          <View style={styles.dropdownModalContent}>
-            <Text style={styles.dropdownModalTitle}>Select Category</Text>
-            {CATEGORIES.map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={styles.dropdownItem}
-                onPress={() => {
-                  setCategory(cat);
-                  setCategoryModalVisible(false);
-                }}
-              >
-                <Text style={styles.dropdownItemText}>{cat}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+      {/* Audience Dropdown BottomSheet */}
+      <BottomSheet
+        visible={audienceModalVisible}
+        onClose={() => setAudienceModalVisible(false)}
+        title="Select Audience"
+      >
+        <View style={{ paddingBottom: 10 }}>
+          {AUDIENCES.map((aud) => (
+            <TouchableOpacity
+              key={aud}
+              style={[styles.dropdownItem, targetAudience === aud && { backgroundColor: "rgba(74, 21, 75, 0.08)", borderRadius: 10 }]}
+              onPress={() => {
+                setTargetAudience(aud);
+                setAudienceModalVisible(false);
+              }}
+            >
+              <Text style={[styles.dropdownItemText, targetAudience === aud && { color: COLORS.primary, fontWeight: "800" }]}>{aud}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
-      </Modal>
-
-      {/* Audience Dropdown Modal */}
-      <Modal visible={audienceModalVisible} animationType="fade" transparent={true}>
-        <View style={styles.dropdownModalBg}>
-          <View style={styles.dropdownModalContent}>
-            <Text style={styles.dropdownModalTitle}>Select Audience</Text>
-            {AUDIENCES.map((aud) => (
-              <TouchableOpacity
-                key={aud}
-                style={styles.dropdownItem}
-                onPress={() => {
-                  setTargetAudience(aud);
-                  setAudienceModalVisible(false);
-                }}
-              >
-                <Text style={styles.dropdownItemText}>{aud}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </Modal>
+      </BottomSheet>
     </ScreenWrapper>
   );
 };

@@ -92,7 +92,13 @@ export const AssignmentsListScreen: React.FC = () => {
               <TouchableOpacity
                 activeOpacity={0.8}
                 style={styles.card}
-                onPress={() => router.push(`/(student)/assignments/${item.id}`)}
+                onPress={() =>
+                  router.push(
+                    isStaff
+                      ? (`/(faculty)/assignments/${item.id}` as any)
+                      : (`/(student)/assignments/${item.id}` as any)
+                  )
+                }
               >
                 <View style={styles.cardHeader}>
                   <Text style={styles.courseTag}>{item.course_code}</Text>

@@ -1,13 +1,13 @@
 import React, { useState } from "react";
-import { StyleSheet, View, Text, ScrollView, ActivityIndicator, TouchableOpacity, Modal } from "react-native";
+import { StyleSheet, View, Text, ScrollView, ActivityIndicator, TouchableOpacity, StatusBar } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useAuthStore } from "@store/authStore";
 import { authApi } from "../api/authApi";
 import { COLORS } from "@/shared/theme/colors";
-import { Button } from "@/shared/ui/Button";
 import { useRouter } from "expo-router";
 import { ROUTES } from "@/constants/route";
-import { Feather } from "@expo/vector-icons";
+import { Feather, MaterialIcons } from "@expo/vector-icons";
+import { BottomSheet } from "@/shared/ui/BottomSheet";
 
 export const ConsentScreen: React.FC = () => {
   const router = useRouter();
@@ -56,8 +56,7 @@ export const ConsentScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.glowTopRight} />
-      <View style={styles.glowBottomLeft} />
+      <StatusBar barStyle="dark-content" backgroundColor="#FAF9FB" />
 
       <View style={styles.header}>
         <Text style={styles.title}>Data Consent</Text>
@@ -66,8 +65,10 @@ export const ConsentScreen: React.FC = () => {
 
       <View style={styles.card}>
         <View style={styles.noticeHeader}>
-          <Text style={styles.noticeIcon}>📋</Text>
-          <View>
+          <View style={styles.noticeIconWrap}>
+            <MaterialIcons name="verified-user" size={22} color="#5300B7" />
+          </View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.noticeTitle}>DPDP Act Compliance Notice</Text>
             <Text style={styles.noticeSubtitle}>Section 6 Information Form</Text>
           </View>
@@ -118,50 +119,58 @@ export const ConsentScreen: React.FC = () => {
         </TouchableOpacity>
 
         <View style={styles.buttonRow}>
-          <TouchableOpacity style={styles.signOutButton} onPress={handleLogout}>
+          <TouchableOpacity style={styles.signOutButton} onPress={handleLogout} activeOpacity={0.8}>
             <Text style={styles.signOutText}>Sign Out</Text>
           </TouchableOpacity>
-          <Button
-            title="Agree & Proceed"
+          <TouchableOpacity
+            style={[styles.agreeButton, (!agreed || loading) && styles.agreeButtonDisabled]}
             onPress={handleAgreeConsent}
-            loading={loading}
-            disabled={!agreed}
-            style={styles.agreeButton}
-          />
+            disabled={!agreed || loading}
+            activeOpacity={0.85}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.agreeButtonText}>Agree & Proceed</Text>
+            )}
+          </TouchableOpacity>
         </View>
       </View>
 
-      {/* Custom Premium Success Modal */}
-      <Modal
+      {/* Custom BottomSheet for Consent Success */}
+      <BottomSheet
         visible={successVisible}
-        transparent={true}
-        animationType="fade"
+        onClose={() => {
+          setSuccessVisible(false);
+          updateConsentStatus(true);
+          router.replace(ROUTES.APP.DASHBOARD);
+        }}
+        showCloseButton={false}
+        dismissable={false}
       >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.successIconCircle}>
-              <Feather name="check" size={32} color={COLORS.success} />
-            </View>
-            
-            <Text style={styles.modalTitle}>Consent Recorded</Text>
-            <Text style={styles.modalDescription}>
-              Thank you! Your privacy preferences have been successfully registered under the DPDP Act (2023).
-            </Text>
-            
-            <TouchableOpacity 
-              style={styles.modalProceedButton}
-              activeOpacity={0.8}
-              onPress={() => {
-                setSuccessVisible(false);
-                updateConsentStatus(true);
-                router.replace(ROUTES.APP.DASHBOARD);
-              }}
-            >
-              <Text style={styles.modalProceedButtonText}>Proceed to Dashboard</Text>
-            </TouchableOpacity>
+        <View style={styles.sheetCard}>
+          <View style={styles.successIconCircle}>
+            <Feather name="check" size={32} color={COLORS.success} />
           </View>
+          
+          <Text style={styles.modalTitle}>Consent Recorded</Text>
+          <Text style={styles.modalDescription}>
+            Thank you! Your privacy preferences have been successfully registered under the DPDP Act (2023).
+          </Text>
+          
+          <TouchableOpacity 
+            style={styles.modalProceedButton}
+            activeOpacity={0.8}
+            onPress={() => {
+              setSuccessVisible(false);
+              updateConsentStatus(true);
+              router.replace(ROUTES.APP.DASHBOARD);
+            }}
+          >
+            <Text style={styles.modalProceedButtonText}>Proceed to Dashboard</Text>
+          </TouchableOpacity>
         </View>
-      </Modal>
+      </BottomSheet>
     </SafeAreaView>
   );
 };
@@ -169,86 +178,68 @@ export const ConsentScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: COLORS.primary,
-  },
-  glowTopRight: {
-    position: "absolute",
-    top: -100,
-    right: -100,
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    backgroundColor: COLORS.secondary,
-    opacity: 0.15,
-  },
-  glowBottomLeft: {
-    position: "absolute",
-    bottom: -100,
-    left: -100,
-    width: 300,
-    height: 300,
-    borderRadius: 150,
-    backgroundColor: COLORS.accent,
-    opacity: 0.18,
+    backgroundColor: "#FAF9FB",
   },
   header: {
     alignItems: "center",
-    marginVertical: 20,
+    paddingVertical: 18,
+    paddingHorizontal: 20,
   },
   title: {
-    fontSize: 28,
-    fontWeight: "900",
-    color: COLORS.white,
-    letterSpacing: 1,
+    fontSize: 22,
+    fontWeight: "700",
+    color: "#0F172A",
+    letterSpacing: -0.3,
   },
   subtitle: {
-    fontSize: 13,
-    color: "rgba(255, 255, 255, 0.7)",
+    fontSize: 12.5,
+    color: "#64748B",
     marginTop: 4,
-    fontWeight: "600",
-    letterSpacing: 0.5,
+    fontWeight: "500",
   },
   card: {
     flex: 1,
-    backgroundColor: COLORS.surface,
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    padding: 24,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.15,
-    shadowRadius: 16,
-    elevation: 10,
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: "#E2E8F0",
+    padding: 20,
   },
   noticeHeader: {
     flexDirection: "row",
     alignItems: "center",
-    marginBottom: 16,
+    marginBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-    paddingBottom: 12,
+    borderBottomColor: "#E2E8F0",
+    paddingBottom: 14,
+    gap: 12,
   },
-  noticeIcon: {
-    fontSize: 28,
-    marginRight: 12,
+  noticeIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: "#F5F3FF",
+    alignItems: "center",
+    justifyContent: "center",
   },
   noticeTitle: {
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: "700",
-    color: COLORS.text,
+    color: "#0F172A",
   },
   noticeSubtitle: {
     fontSize: 12,
-    color: COLORS.textSecondary,
+    color: "#64748B",
     marginTop: 2,
   },
   scrollContent: {
     flex: 1,
     backgroundColor: "#F8FAFC",
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 16,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    borderColor: "#E2E8F0",
   },
   scrollContentContainer: {
     paddingBottom: 16,
@@ -256,23 +247,23 @@ const styles = StyleSheet.create({
   greeting: {
     fontSize: 14,
     fontWeight: "700",
-    color: COLORS.text,
+    color: "#0F172A",
     marginBottom: 8,
   },
   bodyText: {
     fontSize: 13,
-    color: COLORS.textSecondary,
-    lineHeight: 18,
+    color: "#475569",
+    lineHeight: 19,
     marginBottom: 12,
   },
   boldText: {
     fontWeight: "700",
-    color: COLORS.text,
+    color: "#0F172A",
   },
   sectionTitle: {
     fontSize: 13,
     fontWeight: "700",
-    color: COLORS.text,
+    color: "#0F172A",
     marginTop: 10,
     marginBottom: 6,
   },
@@ -280,120 +271,116 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     marginTop: 16,
-    marginBottom: 20,
+    marginBottom: 18,
   },
   checkbox: {
     width: 20,
     height: 20,
     borderRadius: 6,
-    borderWidth: 2,
-    borderColor: COLORS.primary,
+    borderWidth: 1.5,
+    borderColor: "#5300B7",
     alignItems: "center",
     justifyContent: "center",
     marginRight: 10,
     marginTop: 2,
+    backgroundColor: "#FFFFFF",
   },
   checkboxChecked: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: "#5300B7",
   },
   checkboxLabel: {
     flex: 1,
     fontSize: 12,
-    color: COLORS.textSecondary,
-    lineHeight: 16,
+    color: "#64748B",
+    lineHeight: 17,
   },
   buttonRow: {
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
+    gap: 12,
   },
   signOutButton: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: COLORS.border,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
-    marginRight: 12,
   },
   signOutText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: COLORS.textSecondary,
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: "#64748B",
   },
   agreeButton: {
     flex: 1,
-    borderRadius: 14,
-    height: 48,
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: "rgba(15, 12, 22, 0.6)",
+    backgroundColor: "#5300B7",
+    borderRadius: 10,
+    height: 46,
+    alignItems: "center",
     justifyContent: "center",
-    alignItems: "center",
-    padding: 24,
   },
-  modalCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: 24,
-    padding: 28,
-    width: "100%",
-    maxWidth: 320,
+  agreeButtonDisabled: {
+    opacity: 0.45,
+  },
+  agreeButtonText: {
+    color: "#FFFFFF",
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  sheetCard: {
+    backgroundColor: "#FFFFFF",
+    paddingVertical: 12,
     alignItems: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.25,
-    shadowRadius: 20,
-    elevation: 10,
-    borderWidth: 1,
-    borderColor: COLORS.border,
   },
   successIconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: "rgba(16, 185, 129, 0.1)",
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: "#ECFDF5",
     alignItems: "center",
     justifyContent: "center",
-    marginBottom: 20,
+    marginBottom: 18,
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: "800",
-    color: COLORS.text,
-    marginBottom: 10,
+    fontSize: 19,
+    fontWeight: "700",
+    color: "#0F172A",
+    marginBottom: 8,
     textAlign: "center",
   },
   modalDescription: {
     fontSize: 13,
-    color: COLORS.textSecondary,
+    color: "#64748B",
     textAlign: "center",
-    lineHeight: 18,
-    marginBottom: 24,
+    lineHeight: 19,
+    marginBottom: 22,
   },
   modalProceedButton: {
-    backgroundColor: COLORS.primary,
-    paddingVertical: 14,
+    backgroundColor: "#5300B7",
+    paddingVertical: 13,
     width: "100%",
-    borderRadius: 14,
+    borderRadius: 10,
     alignItems: "center",
     justifyContent: "center",
   },
   modalProceedButtonText: {
-    color: COLORS.white,
+    color: "#FFFFFF",
     fontSize: 14,
-    fontWeight: "700",
+    fontWeight: "600",
   },
   errorBanner: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "rgba(220, 38, 38, 0.08)",
+    backgroundColor: "#FEF2F2",
     borderWidth: 1,
-    borderColor: "rgba(220, 38, 38, 0.2)",
-    borderRadius: 12,
+    borderColor: "#FECACA",
+    borderRadius: 10,
     padding: 12,
-    marginTop: 16,
+    marginTop: 14,
     gap: 8,
   },
   errorBannerText: {

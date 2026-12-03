@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   View,
   Text,
@@ -7,112 +7,98 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
-  Switch,
+  RefreshControl,
+  Modal,
+  Linking,
 } from "react-native";
-import { busApi, DriverDashboardData, BusStop, TripStats } from "../services/busApi";
-import { COLORS } from "@/shared/theme/colors";
 import * as Location from "expo-location";
 import { useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { busApi } from "../services/busApi";
+import type {
+  BusGeofenceAlert,
+  BusStop,
+  DriverDashboardData,
+  StartTripResponse,
+  TripStats,
+  TripSummaryData,
+} from "../types";
+import {
+  formatShortTime,
+  getDriverInitials,
+  getStoredActiveTrip,
+  setStoredActiveTrip,
+} from "../utils/driverStorage";
+import { notificationsApi } from "@/features/notifications/api/notificationsApi";
 import { useAuthStore } from "@store/authStore";
 import { buildUrl } from "@services/api/buildUrl";
 import { ROUTES } from "@/constants/route";
-import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 
 export const ConductorScreen: React.FC = () => {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [dashboard, setDashboard] = useState<DriverDashboardData | null>(null);
-  const [isTracking, setIsTracking] = useState(false);
-  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lng: number } | null>(null);
-  const [tripStats, setTripStats] = useState<TripStats | null>(null);
-
-  const socketRef = useRef<WebSocket | null>(null);
-  const watcherRef = useRef<Location.LocationSubscription | null>(null);
+  const insets = useSafeAreaInsets();
+  const user = useAuthStore((state) => state.user);
   const token = useAuthStore((state) => state.token);
   const collegeSchema = useAuthStore((state) => state.collegeSchema);
 
-  const fetchDashboard = async () => {
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [dashboard, setDashboard] = useState<DriverDashboardData | null>(null);
+  const [tripStats, setTripStats] = useState<TripStats | null>(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const [activeTrip, setActiveTrip] = useState<StartTripResponse | null>(null);
+  const [isTracking, setIsTracking] = useState(false);
+  const [speedKmh, setSpeedKmh] = useState<number>(0);
+  const [distanceKm, setDistanceKm] = useState<number>(0);
+  const [geofenceAlert, setGeofenceAlert] = useState<BusGeofenceAlert | null>(null);
+  const [tripSubmitting, setTripSubmitting] = useState(false);
+
+  const [summaryModal, setSummaryModal] = useState<TripSummaryData | null>(null);
+
+  const socketRef = useRef<WebSocket | null>(null);
+  const watcherRef = useRef<Location.LocationSubscription | null>(null);
+  const lastPointRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  const loadAll = useCallback(async (isRefresh = false) => {
     try {
-      setLoading(true);
-      const data = await busApi.getDriverDashboard();
-      setDashboard(data);
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setErrorMessage(null);
+
+      const [dash, stats, unread, storedTrip] = await Promise.all([
+        busApi.getDriverDashboard(),
+        busApi.getTripStats().catch(() => null),
+        notificationsApi.unreadCount().catch(() => 0),
+        getStoredActiveTrip(),
+      ]);
+
+      setDashboard(dash);
+      setTripStats(stats);
+      setUnreadCount(unread);
+      if (storedTrip) setActiveTrip(storedTrip);
     } catch (err: any) {
-      console.error(err);
-      Alert.alert("Route Error", err.message || "Failed to load driver dashboard. Check route assignment.");
+      const msg =
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
+        "No active bus route is assigned to your account. Please contact the Transport Office.";
+      setErrorMessage(msg);
+      setDashboard(null);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  };
-
-  const fetchTripStats = async () => {
-    try {
-      const stats = await busApi.getTripStats();
-      setTripStats(stats);
-    } catch (err) {
-      console.error("Failed to load trip stats:", err);
-    }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchDashboard();
-    fetchTripStats();
+    loadAll();
     return () => {
       stopTracking();
     };
-  }, []);
-
-  const startTracking = async () => {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission Denied", "Location permissions are required to stream bus coordinates.");
-      return;
-    }
-
-    try {
-      // Connect to WebSocket using buildUrl utility
-      // WebSocket URL starts with ws:// or wss:// depending on secure hosting
-      // Connect to WebSocket using buildUrl utility with token and schema parameters
-      const httpUrl = buildUrl(`ws/bus-tracking/?token=${token}&schema=${collegeSchema}`);
-      const wsUrl = httpUrl.replace(/^http/, "ws");
-
-      console.log("[WS Conductor] Connecting to:", wsUrl);
-      const ws = new WebSocket(wsUrl);
-
-      ws.onopen = () => {
-        console.log("[WS Conductor] WebSocket connected");
-        setIsTracking(true);
-        // Stream continuously as the device moves, instead of a fixed interval —
-        // gives the rider-facing map a live, gliding position like Uber/Zomato
-        // instead of a bus that teleports every 10s.
-        beginWatching();
-      };
-
-      ws.onmessage = (e) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.type === "location_ack") {
-            console.log("[WS Conductor] Ack received:", data.distance_km, "km traveled");
-          }
-        } catch (err) {
-          console.error(err);
-        }
-      };
-
-      ws.onerror = (e) => {
-        console.error("[WS Conductor] Error:", e);
-      };
-
-      ws.onclose = () => {
-        console.log("[WS Conductor] WebSocket closed");
-        stopTracking();
-      };
-
-      socketRef.current = ws;
-    } catch (err: any) {
-      Alert.alert("Connection Error", "Failed to connect to the tracking server.");
-    }
-  };
+  }, [loadAll]);
 
   const stopTracking = () => {
     setIsTracking(false);
@@ -121,7 +107,7 @@ export const ConductorScreen: React.FC = () => {
       watcherRef.current = null;
     }
     if (socketRef.current) {
-      socketRef.current.close();
+      socketRef.current.close(1000, "Trip ended");
       socketRef.current = null;
     }
   };
@@ -135,21 +121,34 @@ export const ConductorScreen: React.FC = () => {
     const watcher = await Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.High,
-        timeInterval: 1000,
-        distanceInterval: 3,
+        timeInterval: 3500,
+        distanceInterval: 5,
       },
       (loc) => {
+        // Accuracy filter per docs: discard points > 35m accuracy
+        if (loc.coords.accuracy != null && loc.coords.accuracy > 35) return;
+
         const lat = loc.coords.latitude;
         const lng = loc.coords.longitude;
-        setCurrentCoords({ lat, lng });
+        const rawSpeedMs = loc.coords.speed ?? 0;
+        const kmh = rawSpeedMs > 0 ? Number((rawSpeedMs * 3.6).toFixed(1)) : 0;
+
+        // Jitter filter: skip if stationary (< 8m and 0 speed)
+        if (lastPointRef.current && kmh === 0) {
+          const dLat = (lat - lastPointRef.current.lat) * 111320;
+          const dLng = (lng - lastPointRef.current.lng) * 111320 * Math.cos((lat * Math.PI) / 180);
+          if (Math.hypot(dLat, dLng) < 8) return;
+        }
+        lastPointRef.current = { lat, lng };
+        setSpeedKmh(kmh);
 
         if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
           socketRef.current.send(
             JSON.stringify({
+              action: "location_update",
               lat,
               lng,
-              token, // authentication inside consumer if needed
-              schema: collegeSchema,
+              speed: kmh,
             })
           );
         }
@@ -159,370 +158,854 @@ export const ConductorScreen: React.FC = () => {
     watcherRef.current = watcher;
   };
 
-  const handleTrackingToggle = (value: boolean) => {
-    if (value) {
-      busApi.startTrip().catch((err) => console.error("Failed to log trip start:", err));
-      startTracking();
-    } else {
-      stopTracking();
-      busApi
-        .endTrip()
-        .then(() => fetchTripStats())
-        .catch((err) => console.error("Failed to log trip end:", err));
+  const startTracking = async () => {
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== "granted") {
+      Alert.alert("Permission Denied", "Location permissions are required to stream live bus GPS.");
+      return;
     }
+
+    try {
+      const httpUrl = buildUrl(`ws/bus/tracking/?token=${token}&schema=${collegeSchema}`);
+      const wsUrl = httpUrl.replace(/^http/, "ws");
+      const ws = new WebSocket(wsUrl);
+
+      ws.onopen = () => {
+        setIsTracking(true);
+        beginWatching();
+      };
+
+      ws.onmessage = (e) => {
+        try {
+          const data = JSON.parse(e.data);
+          if (data.type === "location_ack" && typeof data.distance_km === "number") {
+            setDistanceKm(Number(data.distance_km.toFixed(1)));
+          } else if (data.type === "bus_geofence_alert") {
+            setGeofenceAlert(data as BusGeofenceAlert);
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+
+      ws.onerror = () => {
+        setIsTracking(false);
+      };
+
+      ws.onclose = () => {
+        stopTracking();
+      };
+
+      socketRef.current = ws;
+    } catch {
+      Alert.alert("Connection Error", "Failed to connect to the live GPS tracking server.");
+    }
+  };
+
+  const handleStartTrip = async () => {
+    try {
+      setTripSubmitting(true);
+      const res = await busApi.startTrip();
+      setActiveTrip(res);
+      setDistanceKm(0);
+      setGeofenceAlert(null);
+      await setStoredActiveTrip(res);
+      await startTracking();
+    } catch (err: any) {
+      Alert.alert(
+        "Unable to Start Trip",
+        err?.response?.data?.detail || err?.message || "Please try again."
+      );
+    } finally {
+      setTripSubmitting(false);
+    }
+  };
+
+  const handleEndTrip = async () => {
+    const currentTripId = activeTrip?.trip_id;
+    try {
+      setTripSubmitting(true);
+      stopTracking();
+      const endRes = await busApi.endTrip();
+      await setStoredActiveTrip(null);
+      setActiveTrip(null);
+      setGeofenceAlert(null);
+
+      const summaryId = endRes?.trip_id || currentTripId;
+      const finalDistance = endRes?.distance_km ?? distanceKm;
+      loadAll(true);
+      if (summaryId) {
+        router.push({
+          pathname: ROUTES.APP.DRIVER_TRIP_SUMMARY,
+          params: { tripId: String(summaryId), distanceKm: String(finalDistance) },
+        });
+      }
+    } catch (err: any) {
+      Alert.alert(
+        "Unable to End Trip",
+        err?.response?.data?.detail || err?.message || "Please try again."
+      );
+    } finally {
+      setTripSubmitting(false);
+    }
+  };
+
+  const driverName =
+    user?.first_name || user?.last_name
+      ? `${user.first_name || ""} ${user.last_name || ""}`.trim()
+      : user?.username || "Driver";
+  const roleLabel = user?.is_bus_driver ? "Driver" : user?.is_bus_conductor ? "Conductor" : "Transit Staff";
+  const initials = getDriverInitials(user?.first_name, user?.last_name, user?.username);
+
+  const shiftLabel = new Date().getHours() < 12 ? "Morning Pickup Shift" : "Afternoon Drop Shift";
+
+  const getStopBadge = (stop: BusStop, index: number, stops: BusStop[]) => {
+    if (stop.expected > 0 && stop.absent === 0) {
+      return { label: "Done", bg: "#E8F8F0", text: "#006C4A" };
+    }
+    const firstPendingIdx = stops.findIndex((s) => s.absent > 0 || s.boarded < s.expected);
+    if (
+      geofenceAlert?.stop_name === stop.name ||
+      (firstPendingIdx !== -1 && firstPendingIdx === index)
+    ) {
+      return { label: "Next", bg: "#FFF3E6", text: "#8F4200" };
+    }
+    return { label: "Upcoming", bg: "#F1F5F9", text: "#64748B" };
   };
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+      <View style={[styles.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color="#5300B7" />
+        <Text style={styles.loadingText}>Loading assigned route...</Text>
       </View>
     );
   }
 
   if (!dashboard) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.errorText}>No active route assigned to your conductor account.</Text>
+      <View style={[styles.center, { paddingTop: insets.top, paddingHorizontal: 28 }]}>
+        <View style={styles.emptyIconCircle}>
+          <MaterialIcons name="directions-bus" size={34} color="#5300B7" />
+        </View>
+        <Text style={styles.emptyTitle}>No Route Assigned</Text>
+        <Text style={styles.emptySubtitle}>
+          {errorMessage || "No active bus route is assigned to your account. Please contact the Transport Office."}
+        </Text>
+        <TouchableOpacity style={styles.retryBtn} onPress={() => loadAll()} activeOpacity={0.8}>
+          <Text style={styles.retryBtnText}>Retry</Text>
+        </TouchableOpacity>
       </View>
     );
   }
 
+  const stops = dashboard.stops || [];
+
   return (
-    <ScreenWrapper
-      title="My Dashboard"
-      showHeader={true}
-      showBack={false}
-      right={
-        <View style={{ flexDirection: "row", gap: 16 }}>
-          <TouchableOpacity onPress={() => router.push(ROUTES.APP.DRIVER_NOTIFICATIONS)} hitSlop={10}>
-            <Ionicons name="notifications-outline" size={22} color={COLORS.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push(ROUTES.APP.DRIVER_PAYSLIPS)} hitSlop={10}>
-            <Ionicons name="wallet-outline" size={22} color={COLORS.primary} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => router.push(ROUTES.APP.DRIVER_LEAVE)} hitSlop={10}>
-            <Ionicons name="calendar-outline" size={22} color={COLORS.primary} />
-          </TouchableOpacity>
-        </View>
-      }
-      style={styles.container}
-      contentContainerStyle={styles.content}
-      scrollable={true}
-    >
-      {/* Route Info */}
-      <View style={styles.card}>
-        <Text style={styles.label}>Active Route</Text>
-        <Text style={styles.routeName}>{dashboard.route_name}</Text>
-      </View>
-
-      {/* Trip Controller Panel */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Trip Controller</Text>
-        <Text style={styles.cardSubtitle}>
-          {isTracking
-            ? `🔴 Streaming Live Location (${currentCoords?.lat.toFixed(5)}, ${currentCoords?.lng.toFixed(5)})`
-            : "Bus is currently stationary/offline"}
-        </Text>
-        
-        <View style={styles.tripActionsRow}>
-          {!isTracking ? (
-            <TouchableOpacity 
-              style={[styles.tripBtn, styles.startTripBtn]} 
-              onPress={() => handleTrackingToggle(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.tripBtnText}>▶ Start Active Trip</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity 
-              style={[styles.tripBtn, styles.endTripBtn]} 
-              onPress={() => handleTrackingToggle(false)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.tripBtnText}>⏹ End Trip & Stop GPS</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-      </View>
-
-      {/* Trip Stats */}
-      {tripStats && (
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Your Trips</Text>
-          <View style={styles.periodStatsRow}>
-            <View style={styles.periodStatCol}>
-              <Text style={styles.periodStatLabel}>This Week</Text>
-              <Text style={styles.periodStatValue}>
-                {tripStats.trips_this_week} {tripStats.trips_this_week === 1 ? "trip" : "trips"}
-              </Text>
-              <Text style={styles.periodStatSub}>{tripStats.distance_this_week_km} km</Text>
-            </View>
-            <View style={styles.periodStatDivider} />
-            <View style={styles.periodStatCol}>
-              <Text style={styles.periodStatLabel}>This Month</Text>
-              <Text style={[styles.periodStatValue, { color: "#7C3AED" }]}>
-                {tripStats.trips_this_month} {tripStats.trips_this_month === 1 ? "trip" : "trips"}
-              </Text>
-              <Text style={styles.periodStatSub}>{tripStats.distance_this_month_km} km</Text>
-            </View>
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <View style={styles.avatarCircle}>
+            <Text style={styles.avatarInitials}>{initials}</Text>
           </View>
-        </View>
-      )}
-
-      {/* Today's Boarding */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Today's Boarding</Text>
-        <View style={styles.periodStatsRow}>
-          <View style={styles.periodStatCol}>
-            <Text style={styles.periodStatLabel}>Expected</Text>
-            <Text style={styles.periodStatValue}>{dashboard.expected_total}</Text>
-          </View>
-          <View style={styles.periodStatDivider} />
-          <View style={styles.periodStatCol}>
-            <Text style={styles.periodStatLabel}>Boarded</Text>
-            <Text style={[styles.periodStatValue, { color: "#2e7d32" }]}>{dashboard.boarded_total}</Text>
-          </View>
-          <View style={styles.periodStatDivider} />
-          <View style={styles.periodStatCol}>
-            <Text style={styles.periodStatLabel}>Absent</Text>
-            <Text style={[styles.periodStatValue, { color: "#64748B" }]}>{dashboard.absent_total}</Text>
-          </View>
-        </View>
-        {Number(dashboard.total_pending_bus_dues) > 0 && (
-          <View style={styles.duesBanner}>
-            <Ionicons name="alert-circle" size={18} color="#c62828" />
-            <Text style={styles.duesBannerText}>
-              ₹{dashboard.total_pending_bus_dues} pending in bus dues across your route
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {dashboard.route_name}
+            </Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {driverName} · {roleLabel}
             </Text>
           </View>
-        )}
+        </View>
+
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TouchableOpacity
+            style={styles.bellBtn}
+            onPress={() => router.push(ROUTES.APP.DRIVER_LIVE_MAP)}
+            activeOpacity={0.7}
+            accessibilityLabel="Live Route Map"
+          >
+            <Ionicons name="map-outline" size={20} color="#5300B7" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.bellBtn}
+            onPress={() => router.push(ROUTES.APP.DRIVER_BUS_QR)}
+            activeOpacity={0.7}
+            accessibilityLabel="Bus Boarding QR"
+          >
+            <MaterialIcons name="qr-code-2" size={20} color="#1A1C1D" />
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.bellBtn}
+            onPress={() => router.push(ROUTES.APP.DRIVER_NOTIFICATIONS)}
+            activeOpacity={0.7}
+            accessibilityLabel="Notifications"
+          >
+            <Ionicons name="notifications-outline" size={20} color="#1A1C1D" />
+            {unreadCount > 0 && (
+              <View style={styles.bellBadge}>
+                <Text style={styles.bellBadgeText}>{unreadCount > 9 ? "9+" : unreadCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* Stops Timeline */}
-      <View style={styles.card}>
-        <Text style={styles.cardTitle}>Stops & Boarding Summary</Text>
-        <View style={styles.timeline}>
-          {dashboard.stops.map((stop: BusStop, index: number) => (
-            <View key={index} style={styles.timelineItem}>
-              <View style={styles.dotContainer}>
-                <View style={styles.timelineDot} />
-                {index < dashboard.stops.length - 1 && <View style={styles.timelineLine} />}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 96 }]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => loadAll(true)} tintColor="#5300B7" />
+        }
+      >
+        {/* Active Trip Hero Card */}
+        <View style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <View style={styles.gpsStatusRow}>
+              <View
+                style={[
+                  styles.gpsDot,
+                  { backgroundColor: isTracking ? "#006C4A" : "#94A3B8" },
+                ]}
+              />
+              <Text style={[styles.gpsText, { color: isTracking ? "#006C4A" : "#4A4455" }]}>
+                {isTracking ? `Live GPS Active · ${speedKmh} km/h` : "GPS Offline · Ready"}
+              </Text>
+            </View>
+            <View style={styles.tripPill}>
+              <Text style={styles.tripPillText}>
+                {activeTrip ? `Trip #${activeTrip.trip_id}` : "Idle"}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.shiftTitle}>{shiftLabel}</Text>
+          <Text style={styles.shiftSubtitle}>
+            {activeTrip
+              ? `Started ${formatShortTime(activeTrip.started_at)} · ${distanceKm} km covered`
+              : "Tap below to start trip and stream live GPS"}
+          </Text>
+
+          {activeTrip ? (
+            <TouchableOpacity
+              style={[styles.tripActionBtn, styles.endTripBtn]}
+              onPress={handleEndTrip}
+              disabled={tripSubmitting}
+              activeOpacity={0.85}
+            >
+              {tripSubmitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="stop-circle-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.tripActionText}>End Active Trip</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.tripActionBtn, styles.startTripBtn]}
+              onPress={handleStartTrip}
+              disabled={tripSubmitting}
+              activeOpacity={0.85}
+            >
+              {tripSubmitting ? (
+                <ActivityIndicator color="#FFFFFF" size="small" />
+              ) : (
+                <>
+                  <Ionicons name="play-circle-outline" size={18} color="#FFFFFF" />
+                  <Text style={styles.tripActionText}>Start Active Trip</Text>
+                </>
+              )}
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={{
+              marginTop: 10,
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 6,
+              paddingVertical: 10,
+              borderRadius: 12,
+              backgroundColor: "#F5F3FF",
+              borderWidth: 1,
+              borderColor: "#DDD6FE",
+            }}
+            onPress={() => router.push(ROUTES.APP.DRIVER_LIVE_MAP)}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="map-outline" size={16} color="#5300B7" />
+            <Text style={{ color: "#5300B7", fontWeight: "700", fontSize: 13.5 }}>
+              Open Live Route Map
+            </Text>
+          </TouchableOpacity>
+
+          {geofenceAlert && (
+            <View style={styles.geofenceBanner}>
+              <Ionicons name="navigate-outline" size={15} color="#006C4A" />
+              <Text style={styles.geofenceText} numberOfLines={1}>
+                Approaching {geofenceAlert.stop_name} ({Math.round(geofenceAlert.distance_metres)}m)
+              </Text>
+            </View>
+          )}
+        </View>
+
+        {/* 3 Summary Stat Cards */}
+        <View style={styles.statsRow}>
+          <View style={styles.statCard}>
+            <Text style={styles.statLabel}>Expected</Text>
+            <Text style={styles.statValue}>{dashboard.expected_total}</Text>
+          </View>
+          <View style={styles.statCard}>
+            <Text style={styles.statLabel}>Boarded</Text>
+            <Text style={[styles.statValue, { color: "#006C4A" }]}>{dashboard.boarded_total}</Text>
+          </View>
+          <View style={styles.statCard}>
+            <Text style={styles.statLabel}>Pending</Text>
+            <Text style={[styles.statValue, { color: "#8F4200" }]}>{dashboard.absent_total}</Text>
+          </View>
+        </View>
+
+        {/* Scheduled Stops Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionTitle}>Scheduled Stops</Text>
+          <Text style={styles.sectionCount}>
+            {stops.length} {stops.length === 1 ? "stop" : "stops"}
+          </Text>
+        </View>
+
+        {stops.length === 0 ? (
+          <View style={styles.emptyStopsCard}>
+            <Text style={styles.emptyStopsText}>No scheduled stops configured for this route.</Text>
+          </View>
+        ) : (
+          <View style={styles.stopsList}>
+            {stops.map((stop, idx) => {
+              const badge = getStopBadge(stop, idx, stops);
+              return (
+                <View key={`${stop.name}-${idx}`} style={styles.stopCard}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.stopName}>{stop.name}</Text>
+                    <Text style={styles.stopMeta}>
+                      {stop.boarded} / {stop.expected} boarded
+                      {stop.absent > 0 ? ` · ${stop.absent} pending` : ""}
+                    </Text>
+                  </View>
+                  <View style={[styles.stopBadge, { backgroundColor: badge.bg }]}>
+                    <Text style={[styles.stopBadgeText, { color: badge.text }]}>{badge.label}</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Post-Trip Summary Modal */}
+      <Modal
+        visible={!!summaryModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setSummaryModal(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Trip #{summaryModal?.trip_id} Summary</Text>
+              <TouchableOpacity onPress={() => setSummaryModal(null)} hitSlop={10}>
+                <Ionicons name="close" size={22} color="#1A1C1D" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.modalSubtitle}>{summaryModal?.route_name}</Text>
+
+            <View style={styles.modalStatsRow}>
+              <View style={styles.modalStatBox}>
+                <Text style={styles.statLabel}>Expected</Text>
+                <Text style={styles.modalStatVal}>{summaryModal?.expected_count ?? 0}</Text>
               </View>
-              <View style={styles.stopDetails}>
-                <Text style={styles.stopName}>{stop.name}</Text>
-                <Text style={styles.stopStats}>
-                  Boarded: <Text style={{ color: "#2e7d32", fontWeight: "bold" }}>{stop.boarded}</Text> /{" "}
-                  Expected: <Text style={{ fontWeight: "bold" }}>{stop.expected}</Text> (Absent: {stop.absent})
+              <View style={styles.modalStatBox}>
+                <Text style={styles.statLabel}>Boarded</Text>
+                <Text style={[styles.modalStatVal, { color: "#006C4A" }]}>
+                  {summaryModal?.boarded_count ?? 0}
+                </Text>
+              </View>
+              <View style={styles.modalStatBox}>
+                <Text style={styles.statLabel}>Missing</Text>
+                <Text style={[styles.modalStatVal, { color: "#BA1A1A" }]}>
+                  {summaryModal?.missing_count ?? 0}
                 </Text>
               </View>
             </View>
-          ))}
-        </View>
-      </View>
 
-      {/* Passenger Roster now lives on its own tab — full list gets long
-          fast on routes with 20-30+ subscribers, so it doesn't belong
-          embedded in the scrolling dashboard alongside everything else. */}
-      <TouchableOpacity
-        style={styles.rosterLinkCard}
-        onPress={() => router.push(ROUTES.APP.DRIVER_PASSENGERS)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.rosterLinkContent}>
-          <Ionicons name="people-outline" size={22} color={COLORS.primary} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.cardTitle}>Passenger Roster</Text>
-            <Text style={styles.cardSubtitle}>
-              {dashboard.passengers.length} subscriber{dashboard.passengers.length === 1 ? "" : "s"} on this route
-            </Text>
+            {(summaryModal?.missing_students?.length ?? 0) > 0 ? (
+              <ScrollView style={{ maxHeight: 240, marginTop: 12 }}>
+                <Text style={styles.missingHeader}>
+                  {summaryModal?.missing_count} Students Did Not Board
+                </Text>
+                {summaryModal?.missing_students.map((st) => (
+                  <View key={st.student_id} style={styles.missingRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.missingName}>{st.name}</Text>
+                      <Text style={styles.missingMeta}>
+                        {[st.class_label, st.stop_name].filter(Boolean).join(" · ")}
+                      </Text>
+                    </View>
+                    {st.parent_phone ? (
+                      <TouchableOpacity
+                        style={styles.callBtn}
+                        onPress={() => Linking.openURL(`tel:${st.parent_phone}`)}
+                      >
+                        <Ionicons name="call-outline" size={15} color="#FFFFFF" />
+                        <Text style={styles.callBtnText}>Call</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))}
+              </ScrollView>
+            ) : (
+              <Text style={styles.allBoardedText}>All expected students boarded safely.</Text>
+            )}
+
+            <TouchableOpacity
+              style={styles.modalDoneBtn}
+              onPress={() => setSummaryModal(null)}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.modalDoneText}>Done</Text>
+            </TouchableOpacity>
           </View>
         </View>
-        <Ionicons name="chevron-forward" size={20} color="#94A3B8" />
-      </TouchableOpacity>
-    </ScreenWrapper>
+      </Modal>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
-  },
-  content: {
-    padding: 16,
-    gap: 16,
+    backgroundColor: "#FFFFFF",
   },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
-  },
-  errorText: {
-    fontSize: 14,
-    color: "#c62828",
-    textAlign: "center",
-    padding: 24,
-  },
-  card: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
   },
-  label: {
-    fontSize: 12,
-    color: "#64748B",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+  loadingText: {
+    marginTop: 12,
+    fontSize: 13,
+    color: "#4A4455",
   },
-  routeName: {
+  emptyIconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: "#F7EDFF",
+    justifyContent: "center",
+    alignItems: "center",
+    marginBottom: 14,
+  },
+  emptyTitle: {
     fontSize: 18,
-    fontWeight: "bold",
-    color: "#0F172A",
-    marginTop: 4,
-  },
-  cardTitle: {
-    fontSize: 16,
-    fontWeight: "bold",
-    color: "#0F172A",
-  },
-  cardSubtitle: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  periodStatsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 14,
-  },
-  periodStatCol: {
-    flex: 1,
-    alignItems: "center",
-  },
-  periodStatDivider: {
-    width: 1,
-    height: 44,
-    backgroundColor: "#E2E8F0",
-  },
-  periodStatLabel: {
-    fontSize: 11,
     fontWeight: "700",
-    color: "#64748B",
-    textTransform: "uppercase",
-    letterSpacing: 0.5,
+    color: "#1A1C1D",
     marginBottom: 6,
   },
-  periodStatValue: {
-    fontSize: 20,
-    fontWeight: "bold",
-    color: "#0F172A",
+  emptySubtitle: {
+    fontSize: 13.5,
+    color: "#4A4455",
+    textAlign: "center",
+    lineHeight: 20,
+    marginBottom: 18,
   },
-  periodStatSub: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  duesBanner: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    backgroundColor: "rgba(198, 40, 40, 0.06)",
+  retryBtn: {
+    backgroundColor: "#5300B7",
+    paddingHorizontal: 24,
+    paddingVertical: 11,
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: "rgba(198, 40, 40, 0.15)",
-    padding: 12,
-    marginTop: 16,
   },
-  duesBannerText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#c62828",
-  },
-  timeline: {
-    marginTop: 16,
-    paddingLeft: 8,
-  },
-  timelineItem: {
-    flexDirection: "row",
-    gap: 12,
-    minHeight: 64,
-  },
-  dotContainer: {
-    alignItems: "center",
-  },
-  timelineDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: COLORS.primary,
-  },
-  timelineLine: {
-    width: 2,
-    flex: 1,
-    backgroundColor: "#CBD5E1",
-    marginVertical: 4,
-  },
-  stopDetails: {
-    flex: 1,
-  },
-  stopName: {
+  retryBtnText: {
+    color: "#FFFFFF",
+    fontWeight: "700",
     fontSize: 14,
-    fontWeight: "600",
-    color: "#1E293B",
   },
-  stopStats: {
-    fontSize: 12,
-    color: "#64748B",
-    marginTop: 2,
-  },
-  rosterLinkCard: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 12,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
+  header: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#ECEAEF",
   },
-  rosterLinkContent: {
+  headerLeft: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    flex: 1,
+    marginRight: 12,
+  },
+  avatarCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#F7EDFF",
+    borderWidth: 1,
+    borderColor: "#DAC5FF",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 12,
+  },
+  avatarInitials: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#3F008D",
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  headerSubtitle: {
+    fontSize: 12,
+    color: "#4A4455",
+    marginTop: 1,
+  },
+  bellBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1,
+    borderColor: "#E3E2E4",
+    backgroundColor: "#FFFFFF",
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  bellBadge: {
+    position: "absolute",
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: "#006C4A",
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 4,
+  },
+  bellBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  scroll: {
     flex: 1,
   },
-  tripActionsRow: {
-    marginTop: 16,
+  scrollContent: {
+    padding: 16,
+    gap: 14,
+  },
+  heroCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: "#7C3AED",
+    padding: 16,
+  },
+  heroTopRow: {
     flexDirection: "row",
-    gap: 12,
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: 10,
   },
-  tripBtn: {
-    flex: 1,
+  gpsStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  gpsDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  gpsText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  tripPill: {
+    backgroundColor: "#F4F3F6",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 12,
-    paddingVertical: 14,
+  },
+  tripPillText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    color: "#4A4455",
+  },
+  shiftTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    color: "#1A1C1D",
+  },
+  shiftSubtitle: {
+    fontSize: 12.5,
+    color: "#4A4455",
+    marginTop: 2,
+    marginBottom: 14,
+  },
+  tripActionBtn: {
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.15,
-    shadowRadius: 4,
-    elevation: 3,
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 10,
   },
   startTripBtn: {
-    backgroundColor: "#16A34A",
-    shadowColor: "#16A34A",
+    backgroundColor: "#5300B7",
   },
   endTripBtn: {
-    backgroundColor: "#DC2626",
-    shadowColor: "#DC2626",
+    backgroundColor: "#B31B1B",
   },
-  tripBtnText: {
+  tripActionText: {
     color: "#FFFFFF",
+    fontSize: 14.5,
+    fontWeight: "700",
+  },
+  geofenceBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "#E8F8F0",
+    borderWidth: 1,
+    borderColor: "#7C3AED",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 12,
+  },
+  geofenceText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: "#006C4A",
+    flex: 1,
+  },
+  statsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  statCard: {
+    flex: 1,
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E6E4EB",
+    padding: 12,
+  },
+  statLabel: {
+    fontSize: 11.5,
+    fontWeight: "500",
+    color: "#4A4455",
+    marginBottom: 4,
+  },
+  statValue: {
+    fontSize: 22,
+    fontWeight: "800",
+    color: "#1A1C1D",
+  },
+  sectionHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginTop: 4,
+  },
+  sectionTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  sectionCount: {
+    fontSize: 12.5,
+    color: "#4A4455",
+  },
+  emptyStopsCard: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E6E4EB",
+    padding: 18,
+    alignItems: "center",
+  },
+  emptyStopsText: {
+    fontSize: 13,
+    color: "#64748B",
+  },
+  stopsList: {
+    gap: 10,
+  },
+  stopCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E6E4EB",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+  },
+  stopName: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  stopMeta: {
+    fontSize: 12.5,
+    color: "#4A4455",
+    marginTop: 2,
+  },
+  stopBadge: {
+    paddingHorizontal: 11,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  stopBadgeText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  statsStrip: {
+    flexDirection: "row",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#E6E4EB",
+    padding: 12,
+    marginTop: 2,
+  },
+  statsStripCol: {
+    flex: 1,
+    alignItems: "center",
+  },
+  statsStripDivider: {
+    width: 1,
+    backgroundColor: "#E6E4EB",
+  },
+  statsStripLabel: {
+    fontSize: 11,
+    color: "#64748B",
+    marginBottom: 2,
+  },
+  statsStripVal: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    justifyContent: "flex-end",
+  },
+  modalCard: {
+    backgroundColor: "#FFFFFF",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#1A1C1D",
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    color: "#4A4455",
+    marginTop: 2,
+    marginBottom: 14,
+  },
+  modalStatsRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  modalStatBox: {
+    flex: 1,
+    backgroundColor: "#FAF9FC",
+    borderRadius: 10,
+    padding: 10,
+    alignItems: "center",
+  },
+  modalStatVal: {
+    fontSize: 18,
+    fontWeight: "800",
+    color: "#1A1C1D",
+  },
+  missingHeader: {
+    fontSize: 13,
+    fontWeight: "700",
+    color: "#BA1A1A",
+    marginBottom: 8,
+  },
+  missingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: "#F1F5F9",
+  },
+  missingName: {
     fontSize: 14,
-    fontWeight: "bold",
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  missingMeta: {
+    fontSize: 12,
+    color: "#64748B",
+    marginTop: 1,
+  },
+  callBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "#006C4A",
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+  },
+  callBtnText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  allBoardedText: {
+    textAlign: "center",
+    color: "#006C4A",
+    fontSize: 13.5,
+    fontWeight: "600",
+    marginVertical: 16,
+  },
+  modalDoneBtn: {
+    backgroundColor: "#5300B7",
+    borderRadius: 10,
+    paddingVertical: 12,
+    alignItems: "center",
+    marginTop: 14,
+  },
+  modalDoneText: {
+    color: "#FFFFFF",
+    fontSize: 14.5,
+    fontWeight: "700",
   },
 });
+
+export default ConductorScreen;

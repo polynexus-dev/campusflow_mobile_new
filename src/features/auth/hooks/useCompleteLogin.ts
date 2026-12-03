@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import { useAuthStore } from "@store/authStore";
 import { ROUTES } from "@/constants/route";
 import { hasBusConductorAccess } from "@/utils/busAccess";
+import { isFacultyOrStaffRole } from "@/utils/roleAccess";
 
 /**
  * Everything after a successful /login/ or /login/otp/verify/ call (both
@@ -34,6 +35,8 @@ export const useCompleteLogin = () => {
       is_bus_driver: response.is_bus_driver ?? false,
       is_bus_conductor: response.is_bus_conductor ?? false,
       bus_route_id: response.bus_route_id ?? null,
+      is_face_registered:
+        response.is_face_registered ?? response.profile?.is_face_registered,
       student_profile: response.profile ? {
         student_id: response.profile.student_id || "",
         is_face_registered: response.profile.is_face_registered ?? false,
@@ -53,6 +56,8 @@ export const useCompleteLogin = () => {
       router.replace(ROUTES.APP.GUARDIAN_HOME);
     } else if (hasBusConductorAccess(userProfile)) {
       router.replace(ROUTES.APP.DRIVER_DASHBOARD);
+    } else if (isFacultyOrStaffRole(userProfile.role)) {
+      router.replace(ROUTES.FACULTY.DASHBOARD);
     } else {
       router.replace(ROUTES.APP.DASHBOARD);
     }

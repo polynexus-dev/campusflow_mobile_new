@@ -15,9 +15,9 @@ export const STUDENT_ONBOARDING: OnboardingStep[] = [
 ];
 
 export const LECTURER_ONBOARDING: OnboardingStep[] = [
-  { id: "attendance", label: "Take your first attendance", route: "/(student)/mark-attendance" },
-  { id: "announcements", label: "Read campus notices", route: "/(student)/announcements" },
-  { id: "leave", label: "See your leave balance", route: "/(student)/leave" },
+  { id: "history", label: "Check conducted lectures", route: "/(faculty)/lecturer-history" },
+  { id: "announcements", label: "Read campus notices", route: "/(faculty)/announcements" },
+  { id: "leave", label: "See your leave balance", route: "/(faculty)/leave" },
 ];
 
 const key = (userId: string | number) => `cn_onboarding_${userId}`;

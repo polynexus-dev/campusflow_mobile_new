@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl } from "react-native";
-import { notificationsApi, AppNotification } from "../api/notificationsApi";
+import { notificationsApi } from "../api/notificationsApi";
+import type { AppNotification } from "../types";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, errorMessage } from "@/shared/ui/listStyles";

@@ -1,7 +1,7 @@
 {
   "name": "campusflow-mobile",
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.js",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "@nodelib/fs.scandir": "^3.0.0",

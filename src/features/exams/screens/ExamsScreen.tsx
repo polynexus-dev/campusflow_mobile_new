@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { View, Text, TouchableOpacity, ActivityIndicator, FlatList, RefreshControl } from "react-native";
-import { examsApi, Exam, ExamResult } from "../api/examsApi";
+import { examsApi } from "../api/examsApi";
+import type { Exam, ExamResult } from "../types";
 import { COLORS } from "@/shared/theme/colors";
 import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
 import { listStyles as s, badgeStyle, errorMessage } from "@/shared/ui/listStyles";

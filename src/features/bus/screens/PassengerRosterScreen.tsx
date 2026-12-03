@@ -1,59 +1,108 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { View, Text, StyleSheet, TextInput, ActivityIndicator, FlatList } from "react-native";
-import { busApi, BusPassenger } from "../services/busApi";
-import { COLORS } from "@/shared/theme/colors";
-import { ScreenWrapper } from "@/shared/ui/ScreenWrapper";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  FlatList,
+  TouchableOpacity,
+  RefreshControl,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { MaterialIcons } from "@expo/vector-icons";
+import { busApi } from "../services/busApi";
+import type { BusPassenger, DriverDashboardData } from "../types";
+import { getDriverInitials } from "../utils/driverStorage";
+import { useAuthStore } from "@store/authStore";
+
+type RosterFilter = "all" | "boarded" | "fee_due";
 
 export const PassengerRosterScreen: React.FC = () => {
-  const [loading, setLoading] = useState(true);
-  const [passengers, setPassengers] = useState<BusPassenger[]>([]);
-  const [routeName, setRouteName] = useState("");
-  const [search, setSearch] = useState("");
+  const insets = useSafeAreaInsets();
+  const user = useAuthStore((state) => state.user);
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setLoading(true);
-        const data = await busApi.getDriverDashboard();
-        setPassengers(data.passengers || []);
-        setRouteName(data.route_name);
-      } catch (err) {
-        console.error("Failed to load passenger roster:", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [dashboard, setDashboard] = useState<DriverDashboardData | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [filter, setFilter] = useState<RosterFilter>("all");
+
+  const loadRoster = useCallback(async (isRefresh = false) => {
+    try {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
+      setErrorMessage(null);
+      const data = await busApi.getDriverDashboard();
+      setDashboard(data);
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.detail ||
+        err?.response?.data?.message ||
+        "No passenger roster available. Check your active route assignment.";
+      setErrorMessage(msg);
+      setDashboard(null);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
   }, []);
 
-  const filtered = useMemo(() => {
-    if (!search.trim()) return passengers;
-    const q = search.trim().toLowerCase();
-    return passengers.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.boarding_stop.toLowerCase().includes(q)
-    );
-  }, [passengers, search]);
+  useEffect(() => {
+    loadRoster();
+  }, [loadRoster]);
 
-  const boardedCount = passengers.filter((p) => p.boarded_today).length;
+  const passengers = dashboard?.passengers || [];
+  const boardedCount = useMemo(
+    () => passengers.filter((p) => p.boarded_today).length,
+    [passengers]
+  );
+
+  const filtered = useMemo(() => {
+    if (filter === "boarded") return passengers.filter((p) => p.boarded_today);
+    if (filter === "fee_due") return passengers.filter((p) => p.fee_status === "pending");
+    return passengers;
+  }, [passengers, filter]);
+
+  const initials = getDriverInitials(user?.first_name, user?.last_name, user?.username);
+  const totalDues = Number(dashboard?.total_pending_bus_dues || 0);
+
+  const formatRole = (role: string) =>
+    role ? role.charAt(0).toUpperCase() + role.slice(1) : "Passenger";
 
   const renderItem = ({ item }: { item: BusPassenger }) => (
-    <View style={styles.rosterRow}>
-      <View style={{ flex: 1 }}>
+    <View style={styles.rosterCard}>
+      <View style={{ flex: 1, marginRight: 12 }}>
         <Text style={styles.rosterName}>{item.name}</Text>
         <Text style={styles.rosterMeta}>
-          {item.role} · {item.boarding_stop}
+          {formatRole(item.role)} · {item.boarding_stop}
         </Text>
       </View>
-      <View style={{ alignItems: "flex-end", gap: 4 }}>
-        <Text style={item.boarded_today ? styles.rosterBoarded : styles.rosterNotBoarded}>
-          {item.boarded_today ? "Boarded" : "Not boarded"}
-        </Text>
+
+      <View style={{ alignItems: "flex-end", gap: 6 }}>
+        <View
+          style={[
+            styles.statusPill,
+            { backgroundColor: item.boarded_today ? "#E8F8F0" : "#F1F5F9" },
+          ]}
+        >
+          <Text
+            style={[
+              styles.statusPillText,
+              { color: item.boarded_today ? "#006C4A" : "#64748B" },
+            ]}
+          >
+            {item.boarded_today ? "Boarded" : "Not Boarded"}
+          </Text>
+        </View>
+
         {item.fee_status === "pending" ? (
-          <Text style={styles.feePending}>Pending ₹{item.balance_fee}</Text>
+          <Text style={styles.feeDueText}>
+            ₹{Number(item.balance_fee || 0).toLocaleString("en-IN")} Due
+          </Text>
         ) : item.fee_status === "paid" ? (
-          <Text style={styles.feePaid}>Fees Paid</Text>
+          <Text style={styles.feePaidText}>Fee Paid</Text>
         ) : (
-          <Text style={styles.feePayroll}>Payroll Deduction</Text>
+          <Text style={styles.feePayrollText}>Payroll</Text>
         )}
       </View>
     </View>
@@ -61,137 +110,259 @@ export const PassengerRosterScreen: React.FC = () => {
 
   if (loading) {
     return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" color={COLORS.primary} />
+      <View style={[styles.center, { paddingTop: insets.top }]}>
+        <ActivityIndicator size="large" color="#5300B7" />
+        <Text style={styles.loadingText}>Loading passenger roster...</Text>
       </View>
     );
   }
 
   return (
-    <ScreenWrapper title="Passenger Roster" showHeader showBack={false} style={styles.container}>
-      <View style={styles.summaryBar}>
-        <Text style={styles.summaryText}>{routeName}</Text>
-        <Text style={styles.summaryCount}>
-          {boardedCount} / {passengers.length} boarded today
+    <View style={[styles.screen, { paddingTop: insets.top }]}>
+      {/* Header */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <View style={styles.avatarCircle}>
+            <Text style={styles.avatarInitials}>{initials}</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.headerTitle}>Passenger Roster</Text>
+            <Text style={styles.headerSubtitle} numberOfLines={1}>
+              {passengers.length} Assigned · ₹{totalDues.toLocaleString("en-IN")} Dues
+            </Text>
+          </View>
+        </View>
+        <Text style={styles.ratioText}>
+          {boardedCount}/{passengers.length}
         </Text>
       </View>
-      <View style={styles.searchWrapper}>
-        <TextInput
-          style={styles.searchInput}
-          placeholder="Search by name or stop"
-          placeholderTextColor={COLORS.textMuted}
-          value={search}
-          onChangeText={setSearch}
-        />
+
+      {/* Filter Pills */}
+      <View style={styles.filterRow}>
+        <TouchableOpacity
+          style={[styles.filterPill, filter === "all" && styles.filterPillActive]}
+          onPress={() => setFilter("all")}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.filterText, filter === "all" && styles.filterTextActive]}>
+            All ({passengers.length})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.filterPill, filter === "boarded" && styles.filterPillActive]}
+          onPress={() => setFilter("boarded")}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.filterText, filter === "boarded" && styles.filterTextActive]}>
+            Boarded ({boardedCount})
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.filterPill, filter === "fee_due" && styles.filterPillActive]}
+          onPress={() => setFilter("fee_due")}
+          activeOpacity={0.8}
+        >
+          <Text style={[styles.filterText, filter === "fee_due" && styles.filterTextActive]}>
+            Fee Due
+          </Text>
+        </TouchableOpacity>
       </View>
+
+      {/* List */}
       <FlatList
         data={filtered}
         keyExtractor={(item) => String(item.user_id)}
         renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={<Text style={styles.emptyText}>No passengers found.</Text>}
+        contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 96 }]}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={() => loadRoster(true)} tintColor="#5300B7" />
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <MaterialIcons name="people-outline" size={34} color="#94A3B8" />
+            <Text style={styles.emptyTitle}>
+              {errorMessage
+                ? "Roster Unavailable"
+                : passengers.length === 0
+                  ? "No Passengers Assigned"
+                  : "No Matching Passengers"}
+            </Text>
+            <Text style={styles.emptySub}>
+              {errorMessage
+                ? errorMessage
+                : passengers.length === 0
+                  ? "No passengers are currently subscribed to this bus route."
+                  : "Try switching the filter tab above."}
+            </Text>
+          </View>
+        }
       />
-    </ScreenWrapper>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
+  screen: {
     flex: 1,
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#FAF9FC",
   },
   center: {
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#FAF9FC",
   },
-  summaryBar: {
+  loadingText: {
+    marginTop: 12,
+    fontSize: 13,
+    color: "#4A4455",
+  },
+  header: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
+    justifyContent: "space-between",
     paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingVertical: 12,
+    backgroundColor: "#FFFFFF",
+    borderBottomWidth: 1,
+    borderBottomColor: "#ECEAEF",
   },
-  summaryText: {
+  headerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    marginRight: 10,
+  },
+  avatarCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: "#F7EDFF",
+    borderWidth: 1,
+    borderColor: "#DAC5FF",
+    justifyContent: "center",
+    alignItems: "center",
+    marginRight: 12,
+  },
+  avatarInitials: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#3F008D",
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  headerSubtitle: {
+    fontSize: 12,
+    color: "#4A4455",
+    marginTop: 1,
+  },
+  ratioText: {
     fontSize: 13,
     fontWeight: "700",
-    color: "#0F172A",
+    color: "#4A4455",
   },
-  summaryCount: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: "#64748B",
-  },
-  searchWrapper: {
+  filterRow: {
+    flexDirection: "row",
+    gap: 8,
     paddingHorizontal: 16,
-    paddingBottom: 8,
+    paddingVertical: 12,
   },
-  searchInput: {
+  filterPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 18,
     backgroundColor: "#FFFFFF",
     borderWidth: 1,
     borderColor: "#E2E8F0",
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: "#0F172A",
+  },
+  filterPillActive: {
+    backgroundColor: "#5300B7",
+    borderColor: "#5300B7",
+  },
+  filterText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    color: "#1A1C1D",
+  },
+  filterTextActive: {
+    color: "#FFFFFF",
   },
   listContent: {
     paddingHorizontal: 16,
-    paddingBottom: 24,
-    gap: 12,
+    gap: 10,
   },
-  rosterRow: {
+  rosterCard: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "flex-start",
+    alignItems: "center",
     backgroundColor: "#FFFFFF",
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: "#E2E8F0",
-    padding: 14,
+    borderColor: "#E6E4EB",
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   rosterName: {
-    fontSize: 14,
-    fontWeight: "600",
-    color: "#1E293B",
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1A1C1D",
   },
   rosterMeta: {
-    fontSize: 12,
-    color: "#64748B",
+    fontSize: 12.5,
+    color: "#4A4455",
     marginTop: 2,
   },
-  rosterBoarded: {
-    fontSize: 11,
-    fontWeight: "700",
-    color: "#2e7d32",
+  statusPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 12,
   },
-  rosterNotBoarded: {
-    fontSize: 11,
+  statusPillText: {
+    fontSize: 11.5,
     fontWeight: "700",
-    color: "#94A3B8",
   },
-  feePending: {
-    fontSize: 12,
+  feeDueText: {
+    fontSize: 12.5,
     fontWeight: "700",
-    color: "#c62828",
+    color: "#8F4200",
   },
-  feePaid: {
-    fontSize: 12,
+  feePaidText: {
+    fontSize: 12.5,
     fontWeight: "700",
-    color: "#2e7d32",
+    color: "#006C4A",
   },
-  feePayroll: {
-    fontSize: 12,
+  feePayrollText: {
+    fontSize: 12.5,
     fontWeight: "600",
-    color: "#64748B",
+    color: "#4A4455",
   },
-  emptyText: {
-    textAlign: "center",
-    color: "#94A3B8",
+  emptyBox: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#E6E4EB",
+    padding: 28,
+    alignItems: "center",
+    marginTop: 12,
+  },
+  emptyTitle: {
+    fontSize: 15,
+    fontWeight: "700",
+    color: "#1A1C1D",
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  emptySub: {
     fontSize: 13,
-    marginTop: 40,
+    color: "#64748B",
+    textAlign: "center",
+    lineHeight: 19,
   },
 });
 

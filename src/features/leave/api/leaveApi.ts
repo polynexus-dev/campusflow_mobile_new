@@ -1,4 +1,5 @@
 import httpClient from "@services/api/httpClient";
+import type { CreateLeaveRequestPayload } from "../types";
 
 export const leaveApi = {
   getLeaveBalances: async () => {
@@ -16,12 +17,7 @@ export const leaveApi = {
     return response.data;
   },
 
-  createLeaveRequest: async (data: {
-    leave_type_id: number;
-    start_date: string;
-    end_date: string;
-    reason: string;
-  }) => {
+  createLeaveRequest: async (data: CreateLeaveRequestPayload) => {
     const response = await httpClient.post("/leave/request/", data);
     return response.data;
   },
